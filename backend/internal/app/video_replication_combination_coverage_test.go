@@ -48,7 +48,7 @@ func TestVideoReplicationFoodReplacementCoversInstancesAndStates(t *testing.T) {
 		"shot": videoReplicationShotPrompt("product", params, VideoReplicationShot{}, "", refs),
 	} {
 		t.Run(name, func(t *testing.T) {
-			for _, want := range []string{"所有实例", "桌面", "盘中", "手持", "袋内", "入口", "咬后", "碎块", "反射中的同一商品", "不改无关物品", "不把食物变成包装或平面照片"} {
+			for _, want := range []string{"所有指定商品", "本体", "倒影", "包装印刷", "展示卡", "清除含旧商品", "握持与手口接触姿势", "散装", "拆袋", "食用", "剩余量", "不把食物变成包装或平面照片"} {
 				if !strings.Contains(prompt, want) {
 					t.Fatalf("food replacement misses %q:\n%s", want, prompt)
 				}
@@ -63,7 +63,7 @@ func TestVideoReplicationFoodReplacementCoversInstancesAndStates(t *testing.T) {
 		"edit": videoReplicationEditPrompt("product", precise, VideoReplicationShot{}, VideoReplicationStoryboard{}, "", refs),
 		"shot": videoReplicationShotPrompt("product", precise, VideoReplicationShot{}, "", refs),
 	} {
-		if strings.Contains(prompt, "所有实例") || !strings.Contains(prompt, "未框选的同款和其他物品保持原样") {
+		if strings.Contains(prompt, "所有指定商品") || !strings.Contains(prompt, "未框选的同款和其他物品保持原样") {
 			t.Fatalf("%s broadens precise selection:\n%s", name, prompt)
 		}
 	}
@@ -97,7 +97,7 @@ func TestVideoReplicationCombinationCorePrecedesLongShotDescription(t *testing.T
 	if len([]rune(prompt)) > params.PromptMaxChars {
 		t.Fatal("prompt exceeded configured budget")
 	}
-	for _, want := range []string{"模特参考图中的人物", "背景参考图中的环境", "所有实例", "不把食物变成包装或平面照片"} {
+	for _, want := range []string{"模特参考图中的人物", "背景参考图中的环境", "所有指定商品", "不把食物变成包装或平面照片"} {
 		if !strings.Contains(prompt, want) {
 			t.Fatalf("long description displaced core replacement rule %q:\n%s", want, prompt)
 		}
@@ -200,11 +200,15 @@ func TestVideoReplicationReferenceCapacityRejectsDroppedTargetsAndMaterials(t *t
 		params := VideoReplicationParameters{ReferenceMode: "reference", MaxReferenceImages: limit}
 		refs := videoReplicationReferences("product,model,background", params, assets, nil)
 		err := videoReplicationValidateReferences("product,model,background", assets, refs)
-		if limit == len(assets) {
+		// 非主图同品类多角度（p、p-angle）可合法合拼为 1 张拼图参考表，因此 5 张与 6 张名额均能完整容纳。
+		if limit >= 5 {
 			if err != nil {
-				t.Fatalf("all uploaded angles and material roles should fit: %v", err)
+				t.Fatalf("limit %d should fit after packing extra product angles: %v", limit, err)
 			}
-		} else if err == nil || !strings.Contains(err.Error(), "参考图名额不足") {
+			if limit == 5 && (len(refs) != 5 || !strings.Contains(refs[0]["sheetResourceIds"], "product-angle")) {
+				t.Fatalf("limit 5 expected packed product sheet, got %+v", refs)
+			}
+		} else if err == nil || (!strings.Contains(err.Error(), "至少需要") && !strings.Contains(err.Error(), "参考图名额不足")) {
 			t.Fatalf("limit %d silently dropped requested references: %v", limit, err)
 		}
 	}
@@ -225,24 +229,21 @@ func TestVideoReplicationReferencesKeepRequiredMaterialsBeforeExtraAngles(t *tes
 		{ID: "k", Category: model.VideoReplicationAssetPackagingImage, ResourceID: "packaging"},
 	}
 	mentions := []VideoReplicationMention{{AssetID: "p-mentioned"}, {AssetID: "d-mentioned"}}
-	want := []string{"p-mentioned", "m-main", "b-main", "d-mentioned", "d-primary", "d-plain", "k", "p-main", "m-angle"}
+	// p-mentioned 与 p-angle（非主图商品图）合拼为 1 张，因此 11 张素材合槽后至少需 10 张。
+	wantPrefix := []string{"p-mentioned", "m-main", "b-main", "d-mentioned", "d-primary", "d-plain", "k", "p-main", "m-angle"}
 	for _, limit := range []int{6, 7, 9} {
 		refs := videoReplicationReferences("product,model,background", VideoReplicationParameters{ReferenceMode: "reference", MaxReferenceImages: limit}, assets, mentions)
-		if len(refs) != limit {
-			t.Fatalf("limit %d selected %d references", limit, len(refs))
+		if len(refs) != 10 {
+			t.Fatalf("limit %d packed to %d references, want 10 (untruncated so validation fails closed)", limit, len(refs))
 		}
-		for i, ref := range refs {
-			if ref["assetId"] != want[i] {
-				t.Fatalf("limit %d reference %d=%q, want %q; materials must precede extra angles without losing mention/primary priority", limit, i, ref["assetId"], want[i])
+		for i, id := range wantPrefix {
+			if refs[i]["assetId"] != id {
+				t.Fatalf("limit %d reference %d=%q, want %q; materials must precede extra angles without losing mention/primary priority", limit, i, refs[i]["assetId"], id)
 			}
 		}
 		err := videoReplicationValidateReferences("product,model,background", assets, refs)
-		if limit < len(assets) {
-			if err == nil || !strings.Contains(err.Error(), "参考图名额不足") {
-				t.Fatalf("six slots cannot fit seven required references: %v", err)
-			}
-		} else if err != nil {
-			t.Fatalf("limit %d can fit all three targets, three detail images and packaging: %v", limit, err)
+		if err == nil || (!strings.Contains(err.Error(), "至少需要") && !strings.Contains(err.Error(), "参考图名额不足")) {
+			t.Fatalf("limit %d cannot fit 10 packed references, got err=%v", limit, err)
 		}
 	}
 	// 全片有四种元素，但本段只有两种：9 个名额足以放下 7 张必需资料和本段 2 张元素图。
@@ -266,7 +267,7 @@ func TestVideoReplicationReferencesKeepRequiredMaterialsBeforeExtraAngles(t *tes
 		if err := videoReplicationValidateReferences("product,model,background", assets, refs); err == nil {
 			t.Fatal("scene elements must not silently displace uploaded angles")
 		}
-		for i, id := range want[:7] {
+		for i, id := range wantPrefix[:7] {
 			if refs[i]["assetId"] != id {
 				t.Fatalf("limit %d required reference %d changed: %#v", limit, i, refs)
 			}

@@ -806,7 +806,7 @@ func (s *Service) videoReplicationView(project *model.VideoReplicationProject) (
 	}
 	if plan := videoReplicationPlan(project); plan != nil {
 		view.Plan = plan
-		view.PlanStale = plan.Digest != videoReplicationDigest(project) || plan.StoryboardRevision != project.StoryboardRevision
+		view.PlanStale = !videoReplicationPlanMatches(project, plan, assets)
 	}
 	view.VoiceCast = videoReplicationVoiceCast(project)
 	view.Parameters = videoReplicationParameters(project)
@@ -1053,6 +1053,9 @@ func (s *Service) AddVideoReplicationAsset(userID, projectID string, input Video
 	if err := s.repo.CreateVideoReplicationAsset(asset); err != nil {
 		return nil, err
 	}
+	if project.PlanConfirmedAt != nil {
+		_ = s.repo.UpdateVideoReplicationProject(userID, projectID, map[string]any{"plan_confirmed_at": nil})
+	}
 	return s.VideoReplicationProject(userID, projectID)
 }
 
@@ -1075,8 +1078,15 @@ func (s *Service) DeleteVideoReplicationAsset(userID, projectID, assetID string)
 		return nil, err
 	}
 	token := "@[node:" + assetID + "]"
+	updates := map[string]any{}
 	if strings.Contains(project.Prompt, token) {
-		if err := s.repo.UpdateVideoReplicationProject(userID, projectID, map[string]any{"prompt": strings.ReplaceAll(project.Prompt, token, "")}); err != nil {
+		updates["prompt"] = strings.ReplaceAll(project.Prompt, token, "")
+	}
+	if project.PlanConfirmedAt != nil {
+		updates["plan_confirmed_at"] = nil
+	}
+	if len(updates) > 0 {
+		if err := s.repo.UpdateVideoReplicationProject(userID, projectID, updates); err != nil {
 			return nil, err
 		}
 	}
@@ -1090,7 +1100,8 @@ func (s *Service) ReorderVideoReplicationAssets(userID, projectID string, input 
 	if _, ok := videoReplicationCategoryLabels[input.Category]; !ok {
 		return nil, BadAuthRequest("素材类别无效")
 	}
-	if _, err := s.repo.VideoReplicationProject(userID, projectID); err != nil {
+	project, err := s.repo.VideoReplicationProject(userID, projectID)
+	if err != nil {
 		return nil, videoReplicationNotFound(err)
 	}
 	if input.PrimaryID != "" && !containsString(input.IDs, input.PrimaryID) {
@@ -1098,6 +1109,9 @@ func (s *Service) ReorderVideoReplicationAssets(userID, projectID string, input 
 	}
 	if err := s.repo.ReorderVideoReplicationAssets(userID, projectID, input.Category, input.IDs, input.PrimaryID); err != nil {
 		return nil, BadAuthRequest(err.Error())
+	}
+	if project.PlanConfirmedAt != nil {
+		_ = s.repo.UpdateVideoReplicationProject(userID, projectID, map[string]any{"plan_confirmed_at": nil})
 	}
 	return s.VideoReplicationProject(userID, projectID)
 }

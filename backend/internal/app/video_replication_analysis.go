@@ -217,13 +217,22 @@ func (s *Service) startVideoReplicationAnalysis(userID, projectID string, startV
 		}
 		return nil, BadAuthRequest("参考视频正在分析中")
 	}
-	go func() { s.finishViralFee(fee, s.runVideoReplicationAnalysis(userID, projectID, lease)) }()
+	go func() {
+		if err := s.runVideoReplicationAnalysisWithFee(userID, projectID, lease, fee); err != nil {
+			s.finishViralFee(fee, err)
+		}
+	}()
 	return s.VideoReplicationProject(userID, projectID)
 }
 
-func (s *Service) runVideoReplicationAnalysis(userID, projectID string, lease time.Time) (result error) {
+func (s *Service) runVideoReplicationAnalysis(userID, projectID string, lease time.Time) error {
+	return s.runVideoReplicationAnalysisWithFee(userID, projectID, lease, nil)
+}
+
+func (s *Service) runVideoReplicationAnalysisWithFee(userID, projectID string, lease time.Time, fee *model.BillingOrder) (result error) {
 	ctx, cancel := context.WithTimeout(withVideoReplicationCostScope(context.Background(), userID, projectID), videoReplicationAnalysisTimeout)
 	defer cancel()
+	delivered := false
 	update := func(values map[string]any) {
 		if _, err := s.repo.UpdateVideoReplicationAnalysis(userID, projectID, lease, values); err != nil {
 			slog.Warn("video replication analysis update failed", "projectId", projectID, "error", err)
@@ -243,6 +252,10 @@ func (s *Service) runVideoReplicationAnalysis(userID, projectID string, lease ti
 	}
 	defer func() {
 		if recovered := recover(); recovered != nil {
+			if delivered {
+				slog.Warn("video replication post-delivery continuation panicked", "projectId", projectID, "panic", recovered)
+				return
+			}
 			fail(fmt.Errorf("分析异常：%v", recovered))
 		}
 	}()
@@ -299,6 +312,9 @@ func (s *Service) runVideoReplicationAnalysis(userID, projectID string, lease ti
 	if !saved {
 		return fmt.Errorf("分析任务已失效")
 	}
+	delivered = true
+	// 分析结果已落盘交付，先落交付凭据并立即结算，避免后续耗时自动续跑或重启导致已交付分析被误退款。
+	s.settleDeliveredViralFee(fee)
 	if direct {
 		batch := analysis.Viral.Batches[len(analysis.Viral.Batches)-1]
 		created, err := s.generateViralVideo(userID, projectID, viralDirectInput(params, batch), "", true)

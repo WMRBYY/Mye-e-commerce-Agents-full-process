@@ -16,6 +16,7 @@ import (
 
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
+	"yingce/backend/internal/platform"
 	"yingce/backend/internal/service"
 
 	"github.com/gin-gonic/gin"
@@ -279,7 +280,12 @@ func RegisterAuthRoutes(r *gin.RouterGroup, svc *service.Service) {
 	r.GET("/auth/session", func(c *gin.Context) {
 		user, err := currentUser(c, svc)
 		if err != nil {
-			ok(c, gin.H{"user": nil})
+			var appErr *service.AppError
+			if errors.As(err, &appErr) && (appErr.Status == http.StatusUnauthorized || appErr.Status == http.StatusForbidden) {
+				ok(c, gin.H{"user": nil})
+				return
+			}
+			failService(c, err)
 			return
 		}
 		publicUser, err := svc.PublicAuthUser(user)
@@ -760,9 +766,9 @@ func apiCallLog(user *model.User, channel *model.ModelChannel, billingOrderID st
 		Status:             status,
 		StatusCode:         statusCode,
 		DurationMs:         duration.Milliseconds(),
-		Error:              errorText,
+		Error:              platform.SanitizeAPICallText(errorText),
 		ConcurrencyLimit:   concurrencyLimit,
-		UpstreamURL:        target,
+		UpstreamURL:        platform.SanitizeAPICallURL(target),
 		RequestContentType: contentType,
 		RequestBody:        service.SanitizeAPICallPayload(body, contentType),
 	}

@@ -120,17 +120,14 @@ func TestVideoReplicationEveryReplacementSubmitsNaturalSpeechAndFace(t *testing.
 				t.Fatal(err)
 			}
 			if _, err := svc.ConfirmVideoReplicationPlan(project.UserID, project.ID, VideoReplicationPlanInput{Strategy: VideoReplicationStrategySegmented, AudioMode: videoReplicationAudioNative, SpeakLines: true, LipSyncAcknowledged: true}); err != nil {
-				if strings.HasPrefix(tc.mode, "precise-") && strings.Contains(err.Error(), "未开放") {
-					_, genErr := svc.GenerateVideoReplication(project.UserID, project.ID, VideoReplicationGenerateInput{IdempotencyKey: "closed-mode"}, "")
-					if genErr == nil || !strings.Contains(genErr.Error(), "未开放") {
-						t.Fatalf("closed mode reached generation: %v", genErr)
-					}
-					return
-				}
 				t.Fatal(err)
 			}
 			if strings.HasPrefix(tc.mode, "precise-") {
-				t.Fatal("closed mode reached plan confirmation")
+				_, genErr := svc.GenerateVideoReplication(project.UserID, project.ID, VideoReplicationGenerateInput{IdempotencyKey: "untracked-precise"}, "")
+				if genErr == nil || !strings.Contains(genErr.Error(), "目标跟踪") {
+					t.Fatalf("untracked precise mode reached generation: %v", genErr)
+				}
+				return
 			}
 			_, _ = svc.GenerateVideoReplication(project.UserID, project.ID, VideoReplicationGenerateInput{IdempotencyKey: "natural-all-modes"}, "")
 			runs := videoReplicationRunsByShot(t, svc, project)["shot_0"]

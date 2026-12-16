@@ -61,6 +61,7 @@ type VideoReplicationPlan struct {
 	StoryboardRevision int                           `json:"storyboardRevision"`
 	NoSplice           bool                          `json:"noSplice"`
 	Digest             string                        `json:"digest"`
+	MediaDigest        string                        `json:"mediaDigest,omitempty"`
 	ConfirmedAt        time.Time                     `json:"confirmedAt"`
 	Notes              []string                      `json:"notes,omitempty"`
 	// Instrumental 是原视频分离出的伴奏（背景音乐）资源：替换音频时成片 = 各段新人声 + 这条原伴奏，背景音乐保持原片。
@@ -119,10 +120,24 @@ func videoReplicationPlan(project *model.VideoReplicationProject) *VideoReplicat
 	return &plan
 }
 
-// videoReplicationDigest 覆盖影响付费结果的全部输入：参数、视频类型、描述与分镜修订号。
-func videoReplicationDigest(project *model.VideoReplicationProject) string {
-	sum := sha256.Sum256([]byte(strings.Join([]string{project.ParametersJSON, project.VideoType, project.Prompt, strconv.Itoa(project.StoryboardRevision), project.VoiceCastJSON}, "|")))
+// videoReplicationDigest 覆盖影响付费结果的全部输入：参数、视频类型、描述、分镜修订号、音色及素材清单。
+func videoReplicationDigest(project *model.VideoReplicationProject, assets ...model.VideoReplicationAsset) string {
+	parts := []string{project.ParametersJSON, project.VideoType, project.Prompt, strconv.Itoa(project.StoryboardRevision), project.VoiceCastJSON}
+	if len(assets) > 0 {
+		parts = append(parts, videoReplicationMediaDigest(assets))
+	}
+	sum := sha256.Sum256([]byte(strings.Join(parts, "|")))
 	return hex.EncodeToString(sum[:8])
+}
+
+func videoReplicationPlanMatches(project *model.VideoReplicationProject, plan *VideoReplicationPlan, assets []model.VideoReplicationAsset) bool {
+	if plan == nil || project.PlanConfirmedAt == nil || plan.StoryboardRevision != project.StoryboardRevision {
+		return false
+	}
+	if plan.MediaDigest != "" {
+		return plan.MediaDigest == videoReplicationMediaDigest(assets) && plan.Digest == videoReplicationDigest(project, assets...)
+	}
+	return plan.Digest == videoReplicationDigest(project)
 }
 
 func videoReplicationSecondsAllowed(allowed []int, seconds int) bool {
@@ -310,6 +325,16 @@ func (s *Service) ConfirmVideoReplicationPlan(userID, projectID string, input Vi
 	if err != nil {
 		return nil, err
 	}
+	plan.MediaDigest = videoReplicationMediaDigest(assets)
+	plan.Digest = videoReplicationDigest(project, assets...)
+	if quotedTotal, quotedOK := s.quoteVideoReplicationPlanCredits(userID, project, assets, plan); quotedOK {
+		plan.EstimatedCredits = quotedTotal
+	} else if plan.BudgetCredits > 0 && plan.EstimatedCredits <= 0 {
+		return nil, BadAuthRequest("当前模型暂时无法计算报价，无法校验预算上限，请稍后重试")
+	}
+	if plan.BudgetCredits > 0 && plan.EstimatedCredits > plan.BudgetCredits+1e-6 {
+		return nil, BadAuthRequest(fmt.Sprintf("预计消耗 %.2f 积分超过设定预算 %.2f 积分", plan.EstimatedCredits, plan.BudgetCredits))
+	}
 	raw, _ := json.Marshal(plan)
 	now := time.Now()
 	if err := s.repo.UpdateVideoReplicationProject(userID, projectID, map[string]any{"plan_json": string(raw), "plan_confirmed_at": now, "paused": false, "pause_reason": ""}); err != nil {
@@ -318,14 +343,14 @@ func (s *Service) ConfirmVideoReplicationPlan(userID, projectID string, input Vi
 	return s.VideoReplicationProject(userID, projectID)
 }
 
-// requireConfirmedVideoReplicationPlan 保证提交付费任务时，方案与当前分镜、参数一致。
-func requireConfirmedVideoReplicationPlan(project *model.VideoReplicationProject) (*VideoReplicationPlan, error) {
+// requireConfirmedVideoReplicationPlan 保证提交付费任务时，方案与当前分镜、参数和素材一致。
+func requireConfirmedVideoReplicationPlan(project *model.VideoReplicationProject, assets ...model.VideoReplicationAsset) (*VideoReplicationPlan, error) {
 	plan := videoReplicationPlan(project)
 	if plan == nil || project.PlanConfirmedAt == nil {
 		return nil, &AppError{Status: 409, Code: 409, Message: "请先确认生成方案与预计积分"}
 	}
-	if plan.Digest != videoReplicationDigest(project) || plan.StoryboardRevision != project.StoryboardRevision {
-		return nil, &AppError{Status: 409, Code: 409, Message: "分镜或参数已变化，请重新确认生成方案与费用"}
+	if !videoReplicationPlanMatches(project, plan, assets) {
+		return nil, &AppError{Status: 409, Code: 409, Message: "素材、分镜或参数已变化，请重新确认生成方案与费用"}
 	}
 	return plan, nil
 }
@@ -362,6 +387,165 @@ func videoReplicationTaskEstimate(plan *VideoReplicationPlan, seconds int) float
 		return 0
 	}
 	return plan.EstimatedCredits * float64(seconds) / float64(plan.TargetSeconds)
+}
+
+func (s *Service) quoteVideoReplicationVideoCredits(userID string, params VideoReplicationParameters, seconds int, audioMode string, refImages, refAudios int, refVideoMs int64) (float64, bool, error) {
+	creditsEnabled, err := s.FeatureEnabled(FeatureCredits)
+	if err != nil {
+		return 0, false, err
+	}
+	if !creditsEnabled {
+		return 0, true, nil
+	}
+	options, err := workbenchProviderOptions(WorkbenchKindVideo, videoReplicationTaskOptions(params, seconds, audioMode))
+	if err != nil {
+		return 0, false, err
+	}
+	inputs := map[string]int{"text": 1}
+	if refImages > 0 {
+		inputs["image"] = refImages
+	}
+	if refAudios > 0 {
+		inputs["audio"] = refAudios
+	}
+	intent := ModelRequestIntent{Capability: "video", Inputs: inputs, Options: options}
+	if refVideoMs > 0 {
+		inputs["video"] = 1
+		intent.ReferenceVideoDurationsMs = []int64{refVideoMs}
+	}
+	var quote *LogicalModelQuote
+	if params.LogicalModelID != "" {
+		quote, err = s.QuoteLogicalModel(userID, params.LogicalModelID, intent)
+	} else if params.ChannelID != "" && params.Model != "" {
+		quote, err = s.QuoteChannelModel(userID, ChannelModelQuoteRequest{ChannelID: params.ChannelID, ModelKey: params.Model, Intent: intent})
+	} else {
+		return 0, false, nil
+	}
+	if err != nil {
+		return 0, false, err
+	}
+	return float64(quote.AmountMicrocredits) / float64(CreditScale), true, nil
+}
+
+func (s *Service) quoteVideoReplicationTTSCredits(userID string, setting VideoReplicationSetting, voiceKey, instructions, text string) (float64, bool, error) {
+	creditsEnabled, err := s.FeatureEnabled(FeatureCredits)
+	if err != nil {
+		return 0, false, err
+	}
+	if !creditsEnabled {
+		return 0, true, nil
+	}
+	if !setting.ttsReady() {
+		return 0, false, BadAuthRequest("后台还没有配置配音模型（TTS）")
+	}
+	options := map[string]any{
+		"audioVoice":  voiceKey,
+		"audioFormat": firstNonEmpty(setting.TTS.Format, "mp3"),
+	}
+	if instructions != "" {
+		options["audioInstructions"] = instructions
+	}
+	intent := ModelRequestIntent{
+		Capability: "audio",
+		Operation:  "audio",
+		Inputs:     map[string]int{"text": 1},
+		Options:    options,
+	}
+	ref := setting.TTS.Model
+	var quote *LogicalModelQuote
+	if ref.LogicalModelID != "" {
+		quote, err = s.QuoteLogicalModel(userID, ref.LogicalModelID, intent)
+	} else if ref.ChannelID != "" && ref.ModelKey != "" {
+		quote, err = s.QuoteChannelModel(userID, ChannelModelQuoteRequest{ChannelID: ref.ChannelID, ModelKey: ref.ModelKey, Intent: intent})
+	} else {
+		return 0, false, nil
+	}
+	if err != nil {
+		return 0, false, err
+	}
+	return float64(quote.AmountMicrocredits) / float64(CreditScale), true, nil
+}
+
+func (s *Service) quoteVideoReplicationPlanCredits(userID string, project *model.VideoReplicationProject, assets []model.VideoReplicationAsset, plan *VideoReplicationPlan) (float64, bool) {
+	creditsEnabled, err := s.FeatureEnabled(FeatureCredits)
+	if err != nil {
+		return 0, false
+	}
+	if !creditsEnabled {
+		return 0, true
+	}
+	params := videoReplicationParameters(project)
+	storyboard := videoReplicationStoryboard(project)
+	if storyboard == nil {
+		return 0, false
+	}
+	mentions, _ := videoReplicationMentions(project.Prompt, assets)
+	refImages := len(videoReplicationReferences(project.VideoType, params, assets, mentions))
+	refAudios := 0
+	if plan.AudioMode == videoReplicationAudioNative {
+		refAudios = len(videoReplicationVoiceAudios(assets, videoReplicationMaxVoiceAudios))
+	}
+	shotRange := map[string]int64{}
+	for _, shot := range storyboard.Shots {
+		if shot.SourceEndMs > shot.SourceStartMs {
+			shotRange[shot.ID] = shot.SourceEndMs - shot.SourceStartMs
+		}
+	}
+	total := 0.0
+	for _, seg := range plan.Segments {
+		refVideoMs := int64(0)
+		if videoReplicationEditMode(params) {
+			if span := shotRange[seg.ShotID]; span > 0 {
+				clip := videoReplicationClipSeconds(params, seg.Seconds, refAudios)
+				if clip > 0 {
+					refVideoMs = min(int64(clip)*1000, span)
+				}
+			}
+		}
+		price, ok, _ := s.quoteVideoReplicationVideoCredits(userID, params, seg.Seconds, plan.AudioMode, refImages, refAudios, refVideoMs)
+		if !ok {
+			return 0, false
+		}
+		total += price
+	}
+	if plan.AudioMode == videoReplicationAudioTTS {
+		setting, err := s.videoReplicationSetting()
+		if err != nil || !setting.ttsReady() {
+			return 0, false
+		}
+		cast := videoReplicationVoiceCast(project)
+		for _, shot := range storyboard.Shots {
+			text := strings.TrimSpace(shot.Voiceover)
+			if text == "" {
+				continue
+			}
+			role, ok := cast.role(firstNonEmpty(shot.Speaker, "S1"))
+			if (!ok || role.VoiceKey == "") && len(cast.Roles) > 0 {
+				role = cast.Roles[0]
+			}
+			price, quotedOK, _ := s.quoteVideoReplicationTTSCredits(userID, setting, role.VoiceKey, role.Instructions, text)
+			if !quotedOK {
+				return 0, false
+			}
+			total += price
+		}
+	}
+	return total, true
+}
+
+func (s *Service) videoReplicationTaskBilledCredits(userID, taskID string, fallback float64) float64 {
+	if taskID == "" {
+		return fallback
+	}
+	orders, err := s.repo.BillingOrdersByTaskIDs(userID, []string{taskID})
+	if err != nil {
+		return fallback
+	}
+	order, ok := orders[taskID]
+	if !ok || order.Status == model.BillingStatusRefunded {
+		return fallback
+	}
+	return float64(order.AmountMicrocredits) / float64(CreditScale)
 }
 
 func (s *Service) PauseVideoReplication(userID, projectID string, paused bool) (*VideoReplicationProjectView, error) {

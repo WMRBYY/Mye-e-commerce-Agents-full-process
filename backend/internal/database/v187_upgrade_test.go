@@ -58,7 +58,7 @@ func TestV187UpgradePreservesProduction107DataAndLedger(t *testing.T) {
 	if err := db.Order("version").Find(&after).Error; err != nil {
 		t.Fatal(err)
 	}
-	if len(after) != len(before)+11 || !reflect.DeepEqual(after[:len(before)], before) {
+	if len(after) != len(schemaMigrations) || !reflect.DeepEqual(after[:len(before)], before) {
 		t.Fatal("published production ledger was rewritten")
 	}
 	status, err := ReadSchemaStatus(db)

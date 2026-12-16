@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"yingce/backend/internal/model"
+	"yingce/backend/internal/outbound/outboundtest"
 	"yingce/backend/internal/storage"
 )
 
@@ -17,6 +18,7 @@ func volcengineCDNRequest() OSSSettingRequest {
 }
 
 func TestVolcengineCDNSettingValidation(t *testing.T) {
+	outboundtest.PublicDNS(t, "tos-s3-cn-guangzhou.volces.com", "cdn.example.invalid", "oss-cn-hangzhou.aliyuncs.com")
 	next, err := ossSettingFromRequest(volcengineCDNRequest(), ossSettingValue{})
 	if err != nil {
 		t.Fatal(err)
@@ -69,6 +71,7 @@ func TestVolcengineCDNSettingValidation(t *testing.T) {
 }
 
 func TestVolcengineCDNCanaryLimitsOwners(t *testing.T) {
+	outboundtest.PublicDNS(t, "tos-s3-cn-guangzhou.volces.com", "cdn.example.invalid")
 	t.Setenv("CANVAS_CDN_CANARY_BASE_URL", "https://cdn.example.invalid/")
 	t.Setenv("CANVAS_CDN_CANARY_USER_IDS", "user-a, user-b")
 	setting, err := ossSettingFromRequest(volcengineCDNRequest(), ossSettingValue{})
@@ -84,6 +87,7 @@ func TestVolcengineCDNCanaryLimitsOwners(t *testing.T) {
 }
 
 func TestPersonalTOSSettingInheritsPlatformVolcengineCDN(t *testing.T) {
+	outboundtest.PublicDNS(t, "tos-s3-cn-guangzhou.volces.com", "cdn.example.invalid")
 	resource := &model.Resource{Provider: volcengineProvider, Endpoint: "https://tos-s3-cn-guangzhou.volces.com", Bucket: "meiyeai-assets", ObjectKey: "meiyeai-private/v1/users/a/image.png"}
 	personal := ossSettingValue{Provider: volcengineProvider, Endpoint: resource.Endpoint, Bucket: resource.Bucket, AccessKeyID: "personal-id", AccessKeySecret: "personal-secret"}
 	platform, err := ossSettingFromRequest(volcengineCDNRequest(), ossSettingValue{})

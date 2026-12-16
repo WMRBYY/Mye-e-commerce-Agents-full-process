@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"sort"
 	"strconv"
 	"strings"
@@ -69,7 +70,9 @@ func (s *Service) RunDouyinSchedule(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			_, _ = s.SyncDouyin(ctx, true)
+			if _, err := s.SyncDouyin(ctx, true); err != nil {
+				slog.Warn("douyin scheduled sync failed", "error", err.Error())
+			}
 		}
 	}
 }
@@ -322,7 +325,7 @@ func (s *Service) billHotAnalysis(uid, submission string, run func() (any, error
 	if err != nil {
 		return nil, err
 	}
-	if err = s.repo.SettleBillingOrder(order.ID, ""); err != nil {
+	if err = s.settleBillingOrderWithRetry(order.ID); err != nil {
 		return nil, err
 	}
 	settled = true

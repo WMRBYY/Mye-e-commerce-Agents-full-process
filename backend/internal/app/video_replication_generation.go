@@ -93,7 +93,11 @@ func (s *Service) GenerateVideoReplication(userID, projectID string, input Video
 	} else if used {
 		return s.VideoReplicationProject(userID, projectID)
 	}
-	plan, err := requireConfirmedVideoReplicationPlan(project)
+	assets, err := s.repo.VideoReplicationAssets(userID, projectID)
+	if err != nil {
+		return nil, err
+	}
+	plan, err := requireConfirmedVideoReplicationPlan(project, assets...)
 	if err != nil {
 		return nil, err
 	}
@@ -116,7 +120,13 @@ func (s *Service) GenerateVideoReplication(userID, projectID string, input Video
 			return nil, err
 		}
 		submitted += voiced
-		failure = voiceFailure
+		if voiceFailure != "" {
+			failure = voiceFailure
+		}
+	}
+	if submitted > 0 && failure != "" {
+		// 部分画面已提交但后续片段/配音受阻时，将原因写入项目错误信息，避免被 HTTP 200 静默吞掉。
+		_ = s.repo.UpdateVideoReplicationProject(userID, projectID, map[string]any{"error": clipText(failure, 600)})
 	}
 	view, err := s.VideoReplicationProject(userID, projectID)
 	if err != nil {
@@ -349,21 +359,43 @@ func (s *Service) submitVideoReplication(project *model.VideoReplicationProject,
 	}
 	submitted := 0
 	for _, target := range targets {
+		targetRefs := references
+		if target.references != nil {
+			targetRefs = target.references
+		}
 		estimate := videoReplicationTaskEstimate(plan, target.seconds)
-		if plan.BudgetCredits > 0 && spent+estimate > plan.BudgetCredits+1e-6 {
-			reason := fmt.Sprintf("已暂停：已消耗约 %.2f 积分，继续提交将超过确认预算 %.2f 积分；提高预算并重新确认后继续", spent, plan.BudgetCredits)
-			_ = s.repo.UpdateVideoReplicationProject(userID, projectID, map[string]any{"paused": true, "pause_reason": reason})
-			return submitted, reason, nil
+		if plan.BudgetCredits > 0 {
+			refVideoMs := int64(0)
+			if target.tailOf == "" && target.sourceEndMs > target.sourceStartMs {
+				clip := videoReplicationClipSeconds(params, target.seconds, len(voices))
+				if clip > 0 {
+					refVideoMs = min(int64(clip)*1000, target.sourceEndMs-target.sourceStartMs)
+				}
+			}
+			refAudios := len(voices)
+			if target.tailOf != "" {
+				refAudios = 0
+			}
+			quoted, quotedOK, _ := s.quoteVideoReplicationVideoCredits(userID, params, target.seconds, plan.AudioMode, len(targetRefs), refAudios, refVideoMs)
+			if quotedOK && quoted > estimate {
+				estimate = quoted
+			}
+			if !quotedOK && estimate <= 0 {
+				reason := "已暂停：当前视频模型暂时无法报价，为避免超过确认预算已暂停提交，请稍后确认重试"
+				_ = s.repo.UpdateVideoReplicationProject(userID, projectID, map[string]any{"paused": true, "pause_reason": reason})
+				return submitted, reason, nil
+			}
+			if spent+estimate > plan.BudgetCredits+1e-6 {
+				reason := fmt.Sprintf("已暂停：已消耗约 %.2f 积分，继续提交将超过确认预算 %.2f 积分；提高预算并重新确认后继续", spent, plan.BudgetCredits)
+				_ = s.repo.UpdateVideoReplicationProject(userID, projectID, map[string]any{"paused": true, "pause_reason": reason})
+				return submitted, reason, nil
+			}
 		}
 		runKey := key + ":" + target.shotID
 		if _, err := s.repo.VideoReplicationRunByKey(projectID, runKey); err == nil {
 			continue
 		} else if !errors.Is(err, gorm.ErrRecordNotFound) {
 			return submitted, "", err
-		}
-		targetRefs := references
-		if target.references != nil {
-			targetRefs = target.references
 		}
 		if err := videoReplicationValidateReferences(project.VideoType, assets, targetRefs); err != nil {
 			return submitted, "", err
@@ -507,7 +539,7 @@ func (s *Service) submitVideoReplication(project *model.VideoReplicationProject,
 			return submitted, label + "：" + message, nil
 		}
 		submitted++
-		spent += estimate
+		spent += s.videoReplicationTaskBilledCredits(userID, task.ID, estimate)
 		_ = s.repo.UpdateVideoReplicationRun(run.ID, map[string]any{"task_id": task.ID, "status": videoReplicationRunStatus(task.Status)})
 	}
 	return submitted, "", nil
@@ -920,7 +952,8 @@ func (s *Service) syncVideoReplication(ctx context.Context, project *model.Video
 		}
 	}
 	plan := videoReplicationPlan(project)
-	planValid := plan != nil && project.PlanConfirmedAt != nil && plan.Digest == videoReplicationDigest(project) && plan.StoryboardRevision == project.StoryboardRevision
+	syncAssets, _ := s.repo.VideoReplicationAssets(project.UserID, project.ID)
+	planValid := videoReplicationPlanMatches(project, plan, syncAssets)
 	storyboard := videoReplicationStoryboard(project)
 	// 原生直出：整片任务成功后，模型返回的视频直接成为成片版本，不经过 FFmpeg 剪辑；随后只读质量检查。
 	if plan != nil && plan.Strategy == VideoReplicationStrategyNative && !plan.UsesFFmpegCompose && plan.AudioMode != videoReplicationAudioTTS && (storyboard == nil || storyboard.ViralCaptions == nil) {
@@ -1501,7 +1534,11 @@ func (s *Service) ComposeVideoReplication(userID, projectID string, input VideoR
 	if err := s.syncVideoReplication(context.Background(), project); err != nil {
 		return nil, err
 	}
-	plan, err := requireConfirmedVideoReplicationPlan(project)
+	composeAssets, err := s.repo.VideoReplicationAssets(userID, projectID)
+	if err != nil {
+		return nil, err
+	}
+	plan, err := requireConfirmedVideoReplicationPlan(project, composeAssets...)
 	if err != nil {
 		return nil, err
 	}

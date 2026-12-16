@@ -158,12 +158,15 @@ func runSmartRouteImageWorkerCase(t *testing.T, backupCost, maxCost int64, refer
 	if primaryCalls != 1 || backupCalls != expectedBackupCalls || len(attempts) != expectedAttempts || stored.Status != expectedStatus || stored.RouteID != expectedRoute {
 		t.Fatalf("image route primary=%d backup=%d attempts=%+v task=%+v", primaryCalls, backupCalls, attempts, stored)
 	}
-	var consume []model.CreditLedgerEntry
+	var consume, refund []model.CreditLedgerEntry
 	if err := db.Where("billing_order_id = ? AND type = ?", stored.BillingOrderID, model.CreditLedgerConsume).Find(&consume).Error; err != nil {
 		t.Fatal(err)
 	}
-	if expectSuccess && (len(consume) != 1 || stored.ResultJSON == "") {
-		t.Fatalf("image result or settlement missing: consume=%+v result=%q", consume, stored.ResultJSON)
+	if err := db.Where("billing_order_id = ? AND type = ?", stored.BillingOrderID, model.CreditLedgerRefund).Find(&refund).Error; err != nil {
+		t.Fatal(err)
+	}
+	if expectSuccess && (len(consume) != 1 || len(refund) != 0 || stored.ResultJSON == "") {
+		t.Fatalf("image result or settlement missing: consume=%+v refund=%+v result=%q", consume, refund, stored.ResultJSON)
 	}
 	if expectSuccess {
 		public, err := svc.Task("user", task.ID)
@@ -174,8 +177,15 @@ func runSmartRouteImageWorkerCase(t *testing.T, backupCost, maxCost int64, refer
 			t.Fatalf("task detail lost route or billing evidence: %+v", public)
 		}
 	}
-	if !expectSuccess && (len(consume) != 0 || stored.ResultJSON != "") {
-		t.Fatalf("over-budget fallback generated or charged: consume=%+v result=%q", consume, stored.ResultJSON)
+	// 个人直扣模式下失败会保留原消费流水并补写一笔等额退款流水。
+	if !expectSuccess {
+		var order model.BillingOrder
+		if err := db.First(&order, "id = ?", stored.BillingOrderID).Error; err != nil {
+			t.Fatal(err)
+		}
+		if len(consume) != 1 || len(refund) != 1 || order.Status != model.BillingStatusRefunded || stored.ResultJSON != "" {
+			t.Fatalf("over-budget fallback generated or not refunded: consume=%+v refund=%+v status=%s result=%q", consume, refund, order.Status, stored.ResultJSON)
+		}
 	}
 }
 

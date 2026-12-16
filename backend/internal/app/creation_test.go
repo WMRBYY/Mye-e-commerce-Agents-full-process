@@ -269,7 +269,8 @@ func TestCreationSameUserIndependentSubmissionsRunConcurrently(t *testing.T) {
 		}
 	}
 	var account model.CreditAccount
-	if err := db.First(&account, "user_id = ?", "user").Error; err != nil || account.AvailableMicrocredits != 9800 || account.ReservedMicrocredits != 200 {
+	// 个人订单采用直扣模式：下单直接扣减可用余额，不再进入冻结余额。
+	if err := db.First(&account, "user_id = ?", "user").Error; err != nil || account.AvailableMicrocredits != 9800 || account.ReservedMicrocredits != 0 {
 		t.Fatalf("account = %#v, err = %v", account, err)
 	}
 	if _, err := s.ExecuteCreationSubmission("other", id, CreationRequest{CreationGuard: guard, SubmissionID: submissions[0]}); err == nil {

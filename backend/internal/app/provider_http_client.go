@@ -636,7 +636,7 @@ func safeProviderLogError(err error) string {
 	if errors.As(err, &httpErr) {
 		return fmt.Sprintf("上游 HTTP %d", httpErr.StatusCode)
 	}
-	return truncateRunes(err.Error(), 500)
+	return truncateRunes(platform.SanitizeAPICallText(err.Error()), 500)
 }
 
 func providerRequestKind(method string, path string) string {

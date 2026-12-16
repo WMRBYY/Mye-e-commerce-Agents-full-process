@@ -18,8 +18,11 @@ const api = "openai-completions";
 
 
 async function readRequest() {
-  let raw = "";
-  for await (const chunk of process.stdin) raw += chunk;
+  const chunks = [];
+  for await (const chunk of process.stdin) {
+    chunks.push(typeof chunk === "string" ? Buffer.from(chunk, "utf8") : chunk);
+  }
+  const raw = Buffer.concat(chunks).toString("utf8");
   if (!raw.trim()) throw new Error("Agent runtime input is empty");
   return JSON.parse(raw);
 }

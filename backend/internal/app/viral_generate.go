@@ -584,6 +584,18 @@ func (s *Service) generateViralVideo(userID, projectID string, input ViralGenera
 	if err != nil {
 		return nil, err
 	}
+	registeredAssets, err := s.repo.VideoReplicationAssets(userID, project.ID)
+	if err != nil {
+		return nil, err
+	}
+	plan.MediaDigest = videoReplicationMediaDigest(registeredAssets)
+	plan.Digest = videoReplicationDigest(created, registeredAssets...)
+	updatedPlanJSON, _ := json.Marshal(plan)
+	if err := s.repo.UpdateVideoReplicationProject(userID, project.ID, map[string]any{"plan_json": string(updatedPlanJSON), "plan_confirmed_at": &now}); err != nil {
+		return nil, err
+	}
+	created.PlanJSON = string(updatedPlanJSON)
+	created.PlanConfirmedAt = &now
 	if _, failure, err := s.submitViralRuns(created, &plan, key, false, traceID); err != nil || failure != "" {
 		reason := failure
 		if err != nil {
@@ -639,7 +651,11 @@ func viralDeliveryInstructions(inputs *ViralScriptInputs) string {
 
 // RegenerateViralVideo 为生成项目重新提交还没有成功版本的片段（卡片上的「重新生成」）。
 func (s *Service) regenerateViralVideo(project *model.VideoReplicationProject, submissionIDs ...string) (*VideoReplicationProjectView, error) {
-	plan, err := requireConfirmedVideoReplicationPlan(project)
+	assets, err := s.repo.VideoReplicationAssets(project.UserID, project.ID)
+	if err != nil {
+		return nil, err
+	}
+	plan, err := requireConfirmedVideoReplicationPlan(project, assets...)
 	if err != nil {
 		return nil, err
 	}
