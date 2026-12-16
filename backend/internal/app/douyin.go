@@ -286,6 +286,9 @@ func (s *Service) AnalyzeDouyin(ctx context.Context, uid string, board int, id s
 	}
 	defer done()
 	if video {
+		// hotApi.analyze 等待 300 秒，导入和模型请求共用预算，预留结算与响应时间。
+		ctx, cancel := context.WithTimeout(ctx, 285*time.Second)
+		defer cancel()
 		return s.billHotAnalysis(uid, submission, func() (any, error) {
 			saved, err := s.importHotVideo(ctx, uid, board, id)
 			if err != nil {
