@@ -104,9 +104,10 @@ type VideoReplicationQuality struct {
 }
 
 type VideoReplicationQualityCheck struct {
-	Name   string `json:"name"`
-	Status string `json:"status"` // pass | warn | fail | skipped
-	Detail string `json:"detail,omitempty"`
+	Name   string                         `json:"name"`
+	Status string                         `json:"status"` // pass | warn | fail | skipped
+	Detail string                         `json:"detail,omitempty"`
+	Issues []videoReplicationProductIssue `json:"issues,omitempty"`
 }
 
 func videoReplicationPlan(project *model.VideoReplicationProject) *VideoReplicationPlan {
@@ -262,7 +263,7 @@ func buildVideoReplicationPlan(project *model.VideoReplicationProject, input Vid
 		plan.TargetSeconds, plan.TaskCount, plan.UsesFFmpegCompose = total, len(plan.Segments), true
 		// 只支持首帧图生视频的模型用上一段尾帧作为下一段首帧；参考图生视频模型靠共享的商品/人物参考图保持一致。
 		plan.Continuity = "shared_references"
-		if params.ReferenceMode == "first_frame" {
+		if params.ReferenceMode == "first_frame" && (params.ReplaceMode == "" || len(videoReplicationTargets(project.VideoType)) == 0) {
 			plan.Continuity = "tail_frame"
 		}
 	default:
@@ -325,6 +326,7 @@ func (s *Service) ConfirmVideoReplicationPlan(userID, projectID string, input Vi
 	if err != nil {
 		return nil, err
 	}
+	if err:=checkReplicationPhysicalSubmission(project,videoReplicationParameters(project),videoReplicationStoryboard(project),assets);err!=nil{return nil,err}
 	plan.MediaDigest = videoReplicationMediaDigest(assets)
 	plan.Digest = videoReplicationDigest(project, assets...)
 	if quotedTotal, quotedOK := s.quoteVideoReplicationPlanCredits(userID, project, assets, plan); quotedOK {
@@ -593,18 +595,33 @@ func videoReplicationNativePrompt(videoType string, params VideoReplicationParam
 var blackDurationPattern = regexp.MustCompile(`black_duration:([0-9.]+)`)
 
 // checkVideoReplicationOutput 对成片做只读质量检查：真实时长、分辨率、音轨、黑场比例。不修改文件。
-func (s *Service) checkVideoReplicationOutput(ctx context.Context, userID, resourceID string, expectedMs int64, wantAudio bool, projectID string) VideoReplicationQuality {
+func (s *Service) checkVideoReplicationOutput(ctx context.Context, userID string, output model.VideoReplicationOutput, wantAudio bool) VideoReplicationQuality {
+	resourceID, expectedMs, projectID := output.ResourceID, output.DurationMs, output.ProjectID
 	var quality VideoReplicationQuality
-	err := s.withVideoReplicationResourceFile(userID, resourceID, 2<<30, func(_ *model.Resource, path string) error {
+	err := s.withVideoReplicationResourceFileContext(ctx, userID, resourceID, 2<<30, func(_ *model.Resource, path string) error {
 		quality = inspectVideoReplicationFile(ctx, path, expectedMs, wantAudio)
 		if quality.Passed {
-			if project, err := s.repo.VideoReplicationProject(userID, projectID); err == nil {
-				params := videoReplicationParameters(project)
-				if params.ReplaceMode != "" && !params.Dance && params.ViralSource == "" {
-					quality.Checks = append(quality.Checks, s.videoReplicationFrameReview(ctx, project, path, quality.DurationMs))
-					if !videoReplicationProductLocked(params) && videoReplicationHasTarget(project.VideoType, VideoReplicationTypeProduct) {
-						quality.Checks = append(quality.Checks, s.reviewVideoReplicationProduct(ctx, project, params, path, quality.DurationMs))
-					}
+			project, loadErr := s.repo.VideoReplicationProject(userID, projectID)
+			if loadErr != nil || project == nil || !json.Valid([]byte(project.ParametersJSON)) {
+				quality.Passed = false
+				quality.Checks = append(quality.Checks, VideoReplicationQualityCheck{Name: "复刻项目", Status: "fail", Detail: "无法读取项目，未能核实替换效果。"})
+				return nil
+			}
+			params := videoReplicationParameters(project)
+			if replacementRequired(project.VideoType, params) {
+				// Duration, audio and black screen checks have completed. A vision
+				// provider can take minutes. Let the owner preview this exact file
+				// meanwhile without certifying it, publishing it or creating a task.
+				preview, _ := json.Marshal(replicationPendingPreview{ResourceID: resourceID})
+				if err := s.repo.SaveVideoReplicationPreview(userID, output.ID, string(preview)); err != nil {
+					slog.Warn("video replication preview save failed", "outputId", output.ID, "error", err)
+				}
+				if board := videoReplicationStoryboard(project); board != nil && videoReplicationStoryboardHasLines(*board) && (board.VoiceAdapted || params.AudioMode == "replace") && wantAudio {
+					quality.Checks = append(quality.Checks, s.replicationVoiceReview(ctx, project, board, path))
+				}
+				quality.Checks = append(quality.Checks, s.reviewReplicationMedia(ctx, project, params, path, quality.DurationMs)...)
+				if reason := replacementFailure(project.VideoType, params, &quality); reason != "" {
+					quality.Passed = false
 				}
 			}
 		}
@@ -690,6 +707,7 @@ func (s *Service) runVideoReplicationQuality(userID string, output model.VideoRe
 	go func() {
 		defer func() {
 			if recovered := recover(); recovered != nil {
+				_ = s.repo.UpdateVideoReplicationOutput(output.ID, map[string]any{"status": "quality_failed", "error": "成片复核中断，请核对原片与成片"})
 				slog.Warn("video replication quality panic", "outputId", output.ID, "error", recovered)
 			}
 		}()
@@ -702,7 +720,7 @@ func (s *Service) runVideoReplicationQuality(userID string, output model.VideoRe
 			return
 		}
 		output.ResourceID = compositeID
-		quality := s.checkVideoReplicationOutput(ctx, userID, output.ResourceID, output.DurationMs, wantAudio, output.ProjectID)
+		quality := s.checkVideoReplicationOutput(ctx, userID, output, wantAudio)
 		if quality.Passed {
 			quality.Creative = s.reviewViralOutput(ctx, userID, output)
 		}
@@ -711,9 +729,10 @@ func (s *Service) runVideoReplicationQuality(userID string, output model.VideoRe
 		message := ""
 		if !quality.Passed {
 			status = "quality_failed"
+			message = "未能核实完整替换，请对照原片检查"
 			for _, check := range quality.Checks {
-				if check.Status == "fail" {
-					message = check.Name + "：" + check.Detail
+				if check.Status == "fail" || check.Status == "warn" && (check.Name == "口播复核" || check.Name == "原片与成片抽帧对照") {
+					message = videoReplicationClipRunes(check.Name+"："+check.Detail, 500)
 					break
 				}
 			}

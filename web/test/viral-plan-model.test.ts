@@ -5,6 +5,8 @@ import {
     DEFAULT_VIRAL_OPTIONS,
     normalizeViralAnalysis,
     normalizeViralOptions,
+    parseStoryNote,
+    storyNote,
     parseViralScriptEdit,
     planViralSegments,
     viralDurationPresets,
@@ -167,6 +169,17 @@ test("fixed duration models generate full tasks and trim the final segment", () 
     expect(planViralSegments([], 3600, [4])).toEqual([]);
 });
 
+test("剧情笔记只显示一次相同开场，保留空行和独立开场", () => {
+    const story = { title: "夏天", opening: "开窗", plot: "0–3秒 开窗\n3–15秒 阳光洒进来\n\n桌上有一杯水" };
+    const note = storyNote(story);
+    expect(note.match(/开窗/g)).toHaveLength(1);
+    expect(parseStoryNote(note.replace("开窗", "关窗"))).toEqual({ ...story, opening: "关窗", plot: story.plot.replace("开窗", "关窗") });
+    const separate = { ...story, opening: "特写窗台" };
+    expect(parseStoryNote(storyNote(separate))).toEqual(separate);
+    expect(parseStoryNote("新标题\r\n\r\n下雨了\r\n\r\n关窗")).toEqual({ title: "新标题", opening: "下雨了", plot: "下雨了\n\n关窗" });
+    expect(() => parseStoryNote("只有标题")).toThrow("标题");
+});
+
 test("plain script editor retains evidence, shot order, and the 43-second timeline", () => {
     const script: ViralScript = {
         id: "script-43",
@@ -183,6 +196,14 @@ test("plain script editor retains evidence, shot order, and the 43-second timeli
     };
     const value = viralScriptEditText(script);
     expect(parseViralScriptEdit(value, script.id, 43)).toEqual(script);
+    const note = viralScriptEditText(script, true);
+    expect(note).not.toContain("##");
+    expect(note).not.toContain("口播：\n");
+    const changed = parseViralScriptEdit(note.replace("倒入杯中", "慢慢倒入\n杯中"), script.id, 43, true);
+    expect(changed.shots[1].visual).toBe("慢慢倒入\n杯中");
+    expect(changed.shots[0]).toEqual(script.shots[0]);
+    expect(changed.forbidden).toEqual(script.forbidden);
+    expect(() => parseViralScriptEdit(note.replace("3–43 秒", "4–43 秒"), script.id, 43, true)).toThrow("首尾相接");
     expect(() => parseViralScriptEdit(value.replace("3–43 秒", "3–42 秒"), script.id, 43)).toThrow("镜头须完整覆盖 43 秒");
 });
 
@@ -289,6 +310,9 @@ test("opening style, edit style, text design and overlays survive script editing
     };
     const value = viralScriptEditText(script);
     expect(value).toContain("字体：粗黑");
+    const plain = parseViralScriptEdit(viralScriptEditText(script, true), script.id, 4, true);
+    expect(plain.textDesign).toEqual(script.textDesign);
+    expect(plain.shots[0]).toEqual(script.shots[0]);
     expect(value).toContain("花字位置：居中");
     expect(parseViralScriptEdit(value, script.id, 4)).toEqual(script);
     expect(() => parseViralScriptEdit(value.replace("花字位置：居中", "花字位置：底部"), script.id, 4)).toThrow("花字位置");

@@ -57,7 +57,7 @@ func (r *Repository) VideoReplicationCoverOutputs(userID string, projectIDs []st
 	if len(projectIDs) == 0 {
 		return outputs, nil
 	}
-	err := r.db.Select("id", "project_id", "resource_id", "status", "created_at").
+	err := r.db.Select("id", "project_id", "resource_id", "status", "quality_json", "created_at").
 		Where("user_id = ? AND project_id IN ? AND status = ? AND resource_id <> ''", userID, projectIDs, "succeeded").
 		Order("created_at DESC").Find(&outputs).Error
 	return outputs, err
@@ -395,6 +395,23 @@ func (r *Repository) VideoReplicationOutputByKey(projectID, key string) (*model.
 func (r *Repository) UpdateVideoReplicationOutput(id string, values map[string]any) error {
 	values["updated_at"] = time.Now()
 	return r.db.Model(&model.VideoReplicationOutput{}).Where("id = ?", id).Updates(values).Error
+}
+
+// Foreground polling and background task notifications can observe the same
+// completed render. Neither may roll an already claimed review back to checking.
+func (r *Repository) AdvanceVideoReplicationRender(id, observed string, values map[string]any) error {
+	values["updated_at"] = time.Now()
+	return r.db.Model(&model.VideoReplicationOutput{}).
+		Where("id = ? AND status = ?", id, observed).
+		Updates(values).Error
+}
+
+// Only a claimed check may expose a preview. Do not extend its lease or
+// replace a final verdict while a worker and the API poll concurrently.
+func (r *Repository) SaveVideoReplicationPreview(userID, id, preview string) error {
+	return r.db.Model(&model.VideoReplicationOutput{}).
+		Where("id = ? AND user_id = ? AND status = ?", id, userID, "inspecting").
+		UpdateColumn("quality_json", preview).Error
 }
 
 // ClaimVideoReplicationOutputCheck 把待检查的成片切到 inspecting；检查进程中断超过 10 分钟后允许重新领取。

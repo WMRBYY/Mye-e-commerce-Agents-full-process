@@ -37,6 +37,7 @@ type EcommerceSku struct {
 type EcommerceDraft struct {
 	// Used only while preparing free-detail prompts; never persisted as a user edit.
 	recognitionSuggestions   map[string]string
+	functionIdentity         detailFunctionIdentity
 	ProductName              string                    `json:"productName"`
 	Category                 string                    `json:"category"`
 	Brand                    string                    `json:"brand"`

@@ -16,7 +16,7 @@ const profile = {
     operations: ["reference_to_video"],
     references: { maxImages: 10, maxAudios: 1, maxAudioDurationSeconds: 15, maxVideos: 1, maxVideoDurationSeconds: 30, promptMaxChars: 8000 },
     generateAudio: { supported: true },
-    duration: { selection: "enum", values: [5, 10, 15] },
+    duration: { selection: "enum", values: [5, 10, 12, 15] },
     ratios: ["9:16"],
     defaultRatio: "9:16",
     resolutions: ["720p"],
@@ -54,6 +54,7 @@ let created = 0;
 const api: any = Object.fromEntries(
     [
         "addVideoReplicationAsset",
+        "identifyReplicationProduct",
         "getReplicationExecution",
         "approveReplicationExecution",
         "cancelVideoReplication",
@@ -123,6 +124,8 @@ beforeEach(() => {
     api.importVideoReplicationLinkStream.mockClear();
     api.pauseVideoReplication.mockReset();
     api.cancelVideoReplication.mockReset();
+    api.listVideoReplicationProjects.mockReset();
+    api.getVideoReplicationProject.mockReset();
 });
 afterEach(async () => {
     await act(async () => root?.unmount());
@@ -142,7 +145,8 @@ test("editing a dance preserves dance generation semantics", async () => {
     await render();
     await act(async () => state.edit(project({ dance: true })));
     expect(state.feature).toBe("dance");
-    expect(state.buildParameters()).toMatchObject({ dance: true, replaceMode: "model", maxReferenceVideos: 0 });
+    // Fixed-duration dance replication requires the reference video, including after editing.
+    expect(state.buildParameters()).toMatchObject({ dance: true, replaceMode: "model", maxReferenceVideos: 1 });
     expect(state.missing).toBe("");
 });
 for (const [mode, kind, category] of [
@@ -155,7 +159,7 @@ for (const [mode, kind, category] of [
             const boxes = [{ x: 0.1, y: 0.2, w: 0.3, h: 0.4 }];
             await act(async () =>
                 state.edit(
-                    project({ replaceMode: mode, targetTrackingId: "track-1", regions: boxes, regionFrameMs: 2000, ...(trimmed ? { trimStartMs: 1000, trimEndMs: 11000 } : {}) }, [
+                    project({ replaceMode: mode, productName: "海盐曲奇", subjectHint: "曲奇", targetTrackingId: "track-1", regions: boxes, regionFrameMs: 2000, ...(trimmed ? { trimStartMs: 1000, trimEndMs: 11000 } : {}) }, [
                         ...(trimmed ? [{ ...source, id: "other", resourceId: "other", isPrimary: false }] : []),
                         source,
                         target(category),
@@ -264,6 +268,88 @@ test("a regeneration accepted for the previous account never enters the new acco
 
 const stopReason = "已暂停：进行中的镜头会继续完成，后续片段不再自动提交";
 const runningProject = () => ({ ...project(), status: "generating", runs: [{ taskId: "task-1", status: "running" }] });
+const failedHistory = () => ({ ...project(), status: "failed", error: "旧分析失败", stage: "分析", updatedAt: "2026-12-16T08:29:00+08:00" });
+
+test("focus and visible events refresh changed terminal results once and preserve the draft", async () => {
+    const old = failedHistory();
+    const same = { ...old, id: "same" };
+    const running = { ...runningProject(), id: "running" };
+    const next = { ...old, updatedAt: "2026-12-16T10:29:00+08:00", stage: "复核", error: "成片检查未通过" };
+    gallery = async () => [old, same, running];
+    api.listVideoReplicationProjects.mockResolvedValue([next, same, { ...next, id: "draft", status: "draft" }, { ...next, workspace: "script", id: "script" }, { ...next, id: "running" }]);
+    api.getVideoReplicationProject.mockResolvedValue(next);
+    await render();
+    await act(async () => state.setNotes("保留正在编辑的内容"));
+    await act(async () => {
+        dom.window.dispatchEvent(new dom.Event("focus"));
+        dom.document.dispatchEvent(new dom.Event("visibilitychange"));
+    });
+    expect(api.listVideoReplicationProjects).toHaveBeenCalledTimes(1);
+    expect(api.getVideoReplicationProject).toHaveBeenCalledTimes(2); // active poll on visibility, plus the changed terminal project
+    expect(api.getVideoReplicationProject.mock.calls.map((args: any[]) => args[0]).sort()).toEqual(["project", "running"]);
+    expect(state.projects.find((item) => item.id === old.id)?.error).toBe(next.error);
+    expect(state.projects.find((item) => item.id === running.id)?.status).toBe("generating");
+    expect(state.notes).toBe("保留正在编辑的内容");
+});
+
+test("a late generation history response cannot restore a deleted project", async () => {
+    const old = failedHistory();
+    const next = { ...old, updatedAt: "2026-12-16T10:29:00+08:00" };
+    gallery = async () => [old];
+    let finish!: (value: any) => void;
+    api.listVideoReplicationProjects.mockResolvedValue([next]);
+    api.getVideoReplicationProject.mockImplementation(() => new Promise((resolve) => { finish = resolve; }));
+    await render();
+    await act(async () => { dom.window.dispatchEvent(new dom.Event("focus")); });
+    expect(api.getVideoReplicationProject).toHaveBeenCalledTimes(1);
+    state.remove(old);
+    await act(async () => { await modal.confirm.mock.calls.at(-1)![0].onOk(); });
+    await act(async () => { finish(next); });
+    expect(state.projects).toEqual([]);
+});
+
+test("slow terminal responses cannot override a same-project retry", async () => {
+    const old = failedHistory();
+    const next = { ...old, updatedAt: "2026-12-16T10:29:00+08:00" };
+    let finish!: (value: any) => void;
+    gallery = async () => [old];
+    api.listVideoReplicationProjects.mockResolvedValue([next]);
+    api.getVideoReplicationProject.mockImplementation(() => new Promise((resolve) => { finish = resolve; }));
+    await render();
+    await act(async () => { dom.document.dispatchEvent(new dom.Event("visibilitychange")); });
+    const retry = { ...runningProject(), updatedAt: "2026-12-16T10:30:00+08:00" };
+    await act(async () => state.addProject(retry));
+    await act(async () => { finish(next); });
+    expect(state.projects).toEqual([retry]);
+});
+
+test("visible 30-second history check skips hidden tabs and reconciles changes from another tab", async () => {
+    userId = "history-timer-owner";
+    const old = failedHistory();
+    const incoming = { ...old, id: "new", stage: "新记录", updatedAt: "2026-12-16T10:29:00+08:00" };
+    const originalInterval = dom.setInterval;
+    let tick!: () => void;
+    dom.setInterval = ((fn: () => void, ms: number) => {
+        if (ms === 30000) tick = fn;
+        return originalInterval.call(dom, fn, ms);
+    }) as typeof dom.setInterval;
+    try {
+        gallery = async () => [old];
+        api.listVideoReplicationProjects.mockResolvedValue([incoming]);
+        api.getVideoReplicationProject.mockResolvedValue(incoming);
+        await render();
+        Object.defineProperty(dom.document, "hidden", { configurable: true, value: true });
+        await act(async () => tick());
+        expect(api.listVideoReplicationProjects).not.toHaveBeenCalled();
+        Object.defineProperty(dom.document, "hidden", { configurable: true, value: false });
+        await act(async () => tick());
+        expect(api.listVideoReplicationProjects).toHaveBeenCalledTimes(1);
+        expect(state.projects).toEqual([incoming]);
+    } finally {
+        Reflect.deleteProperty(dom.document, "hidden");
+        dom.setInterval = originalInterval;
+    }
+});
 test("cancellation persists pause before calling task cancellation", async () => {
     const running = runningProject();
     const paused = { ...running, paused: true, pauseReason: stopReason };

@@ -37,6 +37,7 @@ mock.module("../../src/pages/shop/resizable-panes", () => ({ ResizablePanes: ({ 
 mock.module("../../src/pages/shop/script/script-drafts", () => ({ useScriptDrafts: () => ({ refetch: async () => {} }), ScriptDrafts: () => null }));
 mock.module("../../src/pages/shop/script/script-spec", () => ({ ScriptPop: () => null }));
 mock.module("../../src/pages/shop/script/script-composer", () => ({ ScriptComposer: () => <textarea aria-label="AI 输入框" /> }));
+mock.module("../../src/pages/shop/script/script-studio-catalog", () => ({ useStudioCatalog: () => ({}), StudioTemplateGallery: () => null, applyStudioChoicePrompt: mock() }));
 const { default: ShopScript } = await import("../../src/pages/shop/shop-script");
 const host = document.createElement("div");
 document.body.append(host);

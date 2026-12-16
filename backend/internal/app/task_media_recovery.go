@@ -5,8 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"math/rand/v2"
+	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
@@ -261,7 +264,7 @@ func (s *Service) materializeTaskMedia(ctx context.Context, task *model.Task, co
 				if err != nil {
 					return nil, &mediaRecoveryError{stage: "download", cause: err}
 				}
-				item.TempName, item.MIMEType, err = s.downloadTaskMedia(ctx, config, item.Reference.URL, checkpoint.Mode)
+				item.TempName, item.MIMEType, err = s.downloadCheckpointMedia(ctx, config, item.Reference.URL, checkpoint.Mode, task.ProviderRequestID)
 				if err != nil {
 					if mediaDownloadExpired(err) {
 						return nil, &mediaRecoveryError{stage: mediaStageExpired, cause: err}
@@ -360,6 +363,32 @@ var errMediaRecoveryBusy = errors.New("作品保存并发已满")
 const mediaStageExpired = "expired"
 
 const mediaResultExpiredMessage = "生成结果已过期，无法重新保存，请重新生成这张"
+
+var videoContentTaskID = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
+
+func (s *Service) downloadCheckpointMedia(ctx context.Context, config providerConfig, rawURL, mode, id string) (string, string, error) {
+	name, mime, err := s.downloadTaskMedia(ctx, config, rawURL, mode)
+	var upstream providerHTTPError
+	if mode != "video" || config.InterfaceType != "newapi-channel-2" || !errors.As(err, &upstream) ||
+		(upstream.StatusCode != http.StatusUnauthorized && upstream.StatusCode != http.StatusForbidden) {
+		return name, mime, err
+	}
+
+	// 部分 New API 节点返回另一个域名的受保护内容接口。仅重建本任务的标准路径，
+	// 让原渠道处理鉴权，不把渠道请求头转发给外域，也不改写签名链接。
+	u, parseErr := url.Parse(rawURL)
+	path := "/v1/videos/" + id + "/content"
+	if parseErr != nil || !videoContentTaskID.MatchString(id) || u.Host == "" || u.User != nil ||
+		u.EscapedPath() != path || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || sameProviderOrigin(config.BaseURL, rawURL) {
+		return "", "", err
+	}
+	name, mime, retryErr := s.downloadTaskMedia(ctx, config, path, mode)
+	if mediaDownloadExpired(retryErr) {
+		// 原渠道可能没有这个接口，不能据此丢弃仍可恢复的外域地址。
+		return "", "", err
+	}
+	return name, mime, retryErr
+}
 
 func mediaDownloadExpired(err error) bool {
 	var upstream providerHTTPError

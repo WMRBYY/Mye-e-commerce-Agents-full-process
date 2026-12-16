@@ -146,6 +146,8 @@ export type EcommercePlanImage = {
     productView?: EcommerceReferenceScreen["productView"];
     bottomJoin?: string;
     freeDetailShot?: {
+        focus?: string;
+        productState?: string;
         role?: string;
         camera?: string;
         layout?: string;

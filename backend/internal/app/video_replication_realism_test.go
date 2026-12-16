@@ -46,14 +46,19 @@ func TestVideoReplicationSubmissionPreservesProductMaterialRolesWithLongScene(t 
 			t.Fatal(err)
 		}
 	}
+	refreshVideoReplicationPhysicalFixture(t, svc, project)
 	if _, err := svc.ConfirmVideoReplicationPlan(project.UserID, project.ID, VideoReplicationPlanInput{Strategy: VideoReplicationStrategySegmented, AudioMode: videoReplicationAudioMute}); err != nil {
 		t.Fatal(err)
 	}
 	// 本地无模型：在实际任务预留处取得请求，不调用上游或产生付费生成。
-	_, _ = svc.GenerateVideoReplication(project.UserID, project.ID, VideoReplicationGenerateInput{IdempotencyKey: "realism-long-scene-1"}, "")
+	_, genErr := svc.GenerateVideoReplication(project.UserID, project.ID, VideoReplicationGenerateInput{IdempotencyKey: "realism-long-scene-1"}, "")
 	runs := videoReplicationRunsByShot(t, svc, project)["shot_0"]
 	if len(runs) != 1 {
-		t.Fatalf("expected one attempted task, got %d", len(runs))
+		fresh, err := svc.repo.VideoReplicationProject(project.UserID, project.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Fatalf("expected one attempted task, got %d, error=%v, pause=%q", len(runs), genErr, fresh.PauseReason)
 	}
 	prompt := runs[0].Prompt
 	for _, want := range []string{"海盐曲奇饼干", "原片无人时不新增人物", "@图片1 提供新商品本体", "@图片2 只提供同一新商品的细节和拆解结构", "@图片3 只替换原片已出现的对应包装"} {
@@ -102,6 +107,10 @@ func TestVideoReplicationEveryReplacementSubmitsNaturalSpeechAndFace(t *testing.
 		t.Run(tc.mode, func(t *testing.T) {
 			params := VideoReplicationParameters{ReplaceMode: tc.mode, ChannelID: "system", Model: "video", ReferenceMode: "reference", MaxReferenceImages: 10, ShotSeconds: []int{10}, GenerateAudio: true, AudioMode: "generate", PromptMaxChars: 8000, FaceConsent: true}
 			svc, project, db := videoReplicationAcceptanceProject(t, params, 1)
+			// 精准模式由管理员开关控制，显式配置关闭，验证确认和提交都无法绕过。
+			if err := svc.repo.SaveSystemSetting(&model.SystemSetting{Key: videoReplicationSettingKey, ValueJSON: `{"disabledKinds":["precise-person","precise-product"]}`}); err != nil {
+				t.Fatal(err)
+			}
 			project.VideoType = tc.targets
 			board := videoReplicationStoryboard(project)
 			board.Shots[0].Prompt = strings.Repeat("人物保持原片机位自然展示新品。", 1000)
@@ -119,6 +128,7 @@ func TestVideoReplicationEveryReplacementSubmitsNaturalSpeechAndFace(t *testing.
 			if err := svc.repo.UpdateVideoReplicationProject(project.UserID, project.ID, map[string]any{"analysis_json": string(analysis)}); err != nil {
 				t.Fatal(err)
 			}
+			refreshVideoReplicationPhysicalFixture(t, svc, project)
 			if _, err := svc.ConfirmVideoReplicationPlan(project.UserID, project.ID, VideoReplicationPlanInput{Strategy: VideoReplicationStrategySegmented, AudioMode: videoReplicationAudioNative, SpeakLines: true, LipSyncAcknowledged: true}); err != nil {
 				t.Fatal(err)
 			}

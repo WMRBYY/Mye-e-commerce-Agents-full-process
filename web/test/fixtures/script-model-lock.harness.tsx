@@ -39,7 +39,7 @@ mock.module("../../src/services/api/video-replication", () => ({
     deleteVideoReplicationAsset: mock(),
     deleteVideoReplicationProject: mock(),
 }));
-mock.module("../../src/services/api/viral-plan", () => ({ deleteViralScriptBatch: mock(), generateViralVideo: mock(), saveViralScript: mock() }));
+mock.module("../../src/services/api/viral-plan", () => ({ deleteViralScriptBatch: mock(), generateViralVideo: mock(), saveViralStory: mock(), saveViralScript: mock() }));
 const { useViralPlan } = await import("../../src/pages/ecommerce/video/use-viral-plan");
 const { ScriptModelButton } = await import("../../src/pages/shop/script/script-spec");
 const { SCRIPT_FORMATS } = await import("../../src/pages/shop/script-formats");
@@ -86,6 +86,8 @@ async function mount(element: ReactNode = <Probe />) {
 function Probe() {
     const [selectedModel, setModel] = useState("seedance-fast");
     currentState = {
+        workspace: "script",
+        draftOwner: "test",
         config: {},
         selectedModel,
         setModel,

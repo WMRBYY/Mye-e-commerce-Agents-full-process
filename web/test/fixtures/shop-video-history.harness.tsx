@@ -97,11 +97,11 @@ afterEach(async () => {
     await act(async () => root.unmount());
     host.remove();
 });
-const render = (presentation: "timeline" | undefined, filter: "all" | "active" = "all") =>
+const render = (presentation: "timeline" | undefined, filter: "all" | "active" = "all", kind: "video" | "image" = "video") =>
     act(async () =>
         root.render(
             <WorkbenchGallery
-                kind="video"
+                kind={kind}
                 presentation={presentation}
                 batches={[batch, older]}
                 loading={false}
@@ -174,8 +174,17 @@ test("timeline保留单项取消重试、批次继续提交与筛选回调", asy
     expect(host.querySelectorAll(".svh-grid").length).toBe(1);
 });
 
-test("非timeline工作台保留原有批次提示词和筛选布局", async () => {
+test("视频工作台默认逐卡展示作品、提示词和筛选", async () => {
     await render(undefined);
+    expect(host.querySelectorAll(".wb-video-grid").length).toBe(1);
+    expect(host.querySelectorAll(".wb-video-card.is-ready").length).toBe(3);
+    expect(host.querySelector(".wb-video-card-prompt")?.textContent).toBe(batch.prompt);
+    expect(host.querySelector(".svh-grid")).toBeNull();
+    expect(host.querySelector('[data-testid="default-filter"]')).not.toBeNull();
+});
+
+test("图片工作台保留原有批次提示词和筛选布局", async () => {
+    await render(undefined, "all", "image");
     expect(host.querySelectorAll(".wb-batch").length).toBe(2);
     expect(host.querySelectorAll(".wb-batch-prompt").length).toBe(2);
     expect(host.querySelector(".svh-grid")).toBeNull();

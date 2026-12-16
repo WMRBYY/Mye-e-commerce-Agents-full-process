@@ -44,10 +44,12 @@ mock.module("@/pages/ecommerce/video/replication-submission", () => ({
 let created = 0;
 let loseResponse = false;
 const started: string[] = [];
+const starts: any[] = [];
 const updates: any[] = [];
 const projects = new Map<string, any>();
 const api: any = Object.fromEntries(
     [
+        "identifyReplicationProduct",
         "getReplicationExecution",
         "retryViralVideoSegment",
         "approveReplicationExecution",
@@ -85,6 +87,7 @@ api.addVideoReplicationAsset = mock(async (id: string, input: any) => {
 });
 api.startVideoReplication = mock(async (id: string, input: { submissionId: string }) => {
     started.push(id);
+    starts.push(input);
     const project = projects.get(id);
     project.status = "analyzing";
     project.parameters.submissionId = input.submissionId;
@@ -108,7 +111,10 @@ function stateFor(kind: string, images: any[], extra: any = {}): State {
             ratio: "9:16",
             resolution: "720p",
             notes: "",
+            // These SSR submission cases model a completed, optional identification.
             subjectHint: "",
+            subjectHintCleared: true,
+            productNameCleared: true,
             video: { resourceId: "source-video", name: "source.mp4", durationMs: 10000, width: 720, height: 1280 },
             ...extra,
         }),
@@ -151,6 +157,7 @@ for (const [kind, slot, category, target] of [
         await state.generate();
         expect(started).toHaveLength(1);
         expect(updates[0].videoType).toBe(target);
+        expect(starts[0]).toMatchObject({ generateAfterAnalysis: true, confirmFirst: false, maxVideoTasks: 1 });
         expect(updates[0].parameters.replaceMode).toBe(kind);
         expect(updates[0].parameters.rewriteVoice).toBe(target === "product" || target === "apparel");
     });
@@ -172,13 +179,13 @@ for (const [kind, target, slot, category] of [
         expect(updates[0].parameters).toMatchObject({ replaceMode: kind, targetTrackingId: "track-1", regions: regions.boxes });
     });
 }
-test("dance submits the dancer references without changing into a video replacement", async () => {
+test("dance preserves its mode and requires the reference video", async () => {
     const state = stateFor("model", [material("model", "model_image")], { feature: "dance" });
     expect(state.missing).toBe("");
     await state.generate();
     expect(started).toHaveLength(1);
     expect(updates[0].videoType).toBe("model");
-    expect(updates[0].parameters).toMatchObject({ dance: true, replaceMode: "model", maxReferenceVideos: 0, rewriteVoice: false });
+    expect(updates[0].parameters).toMatchObject({ dance: true, replaceMode: "model", maxReferenceVideos: 1, rewriteVoice: false });
 });
 test("face consent blocks submission", async () => {
     const state = stateFor("face", [material("face", "face_image")], { faceConsent: false });
@@ -204,5 +211,47 @@ test("retry after lost start response restores the accepted project", async () =
     await state.generate();
     expect(created).toBe(1);
     expect(started).toEqual(["audit-1"]);
+    expect(starts[0]).toMatchObject({ generateAfterAnalysis: true, confirmFirst: false, maxVideoTasks: 1 });
     expect([...projects.values()].map((p) => p.status)).toEqual(["analyzing"]);
+});
+
+test("30.02 秒在三种音频模式下以同样的次数提交，没有参考空间则阻止建单", async () => {
+    for (const max of [15, 30]) {
+        profile.duration.values = Array.from({ length: max - 3 }, (_, i) => i + 4);
+        profile.references.maxVideoDurationSeconds = 15;
+        for (const audio of ["keep", "mute", "replace"]) {
+            const images: any[] = [material("product", "product_image")];
+            if (audio === "replace") images.push({ ...material("voice", "voice_audio"), durationMs: 3000 });
+            const extra = { audio, keepMusic: audio === "keep", video: { resourceId: "video", name: "a.mp4", durationMs: 30020 } };
+            const state = stateFor("product", images, extra);
+            expect(state.missing).toBe("");
+            expect(state.outputSeconds).toBe(30);
+            await state.generate();
+            expect(starts.at(-1)).toMatchObject({ segmentSeconds: max, maxVideoTasks: 30 / max });
+            expect([...projects.values()].at(-1).parameters.audioMode).toBe(audio);
+            if (max === 30) {
+                Object.assign(profile.references, { maxVideoOutputTotalSeconds: 30 });
+                const blocked = stateFor("product", images, extra);
+                const prior = created;
+                expect(blocked.missing).toContain("更换模型");
+                await blocked.generate();
+                expect(created).toBe(prior);
+                Object.assign(profile.references, { maxVideoOutputTotalSeconds: 0 });
+            }
+        }
+    }
+});
+
+test("组合替换同时提交原片位置、新品名称及实际上传的全部类别", async () => {
+    const state = stateFor("combination", [material("product", "product_image"), material("model", "model_image"), material("background", "background_image"), material("detail", "product_detail_image"), material("packaging", "packaging_image")], {
+        subjectHint: "桌上的礼盒",
+        productName: "蓝色小马",
+    });
+    expect(state.missing).toBe("");
+    await state.generate();
+    expect(started).toHaveLength(1);
+    expect(updates[0].videoType).toBe("product,model,background");
+    expect(updates[0].parameters).toMatchObject({ replaceMode: "combination", subjectHint: "桌上的礼盒", productName: "蓝色小马" });
+    expect(updates[0].title).not.toContain("替换替换");
+    expect(projects.get(started[0]).assets.map((asset: any) => asset.category)).toEqual(["reference_video", "product_image", "product_detail_image", "packaging_image", "model_image", "background_image"]);
 });

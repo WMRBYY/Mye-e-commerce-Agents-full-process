@@ -31,77 +31,79 @@ import (
 )
 
 type Service struct {
-	douyin douyinState
-	repo                     *repository.Repository
-	creditClock              func() time.Time
-	dataDir                  string
-	profileAvatarModerator   func(context.Context, []byte) (auth.ProfileAvatarDecision, error)
-	cancelMu                 sync.Mutex
-	registrationMu           sync.Mutex
-	emailCodeMu              sync.Mutex
-	redeemBatchMu            sync.Mutex
-	billingAutoRefund        billingAutoRefundScan
-	storageMu                sync.Mutex
-	storageTestMu            sync.Mutex
-	workerRuntimeMu          sync.Mutex
-	agentSchedulerMu         sync.Mutex
-	agentSchedulerWake       chan struct{}
-	taskDispatcherWake       chan struct{}
-	geminiCacheLockMu        sync.Mutex
-	agentSchedulerCursor     string
-	agentConflictStreak      map[string]int
-	activeStorageTests       map[string]bool
-	characterTaskMu          sync.Mutex
-	activeCancels            map[string]context.CancelFunc
-	pendingStorage           map[string]int64
-	storageStatusMu          sync.Mutex
-	storageStatusCache       map[string]storageStatusEntry
-	coordinator              *platform.Coordinator
-	platform                 *platform.Service
-	taskBillingCoordinator   *taskBillingCoordinator
-	taskTerminalCoordinator  *taskTerminalCoordinator
-	taskRouteExecutor        *taskRouteExecutor
-	taskWorkerCoordinator    *taskWorkerCoordinator
-	taskLifecycleCoordinator *taskLifecycleCoordinator
-	runtimeErr               error
-	pluginRuntime            *pluginRuntime
-	pluginRuntimeErr         error
-	paymentRegistry          *payment.Registry
-	workerID                 string
-	routeCatalogMu           sync.RWMutex
-	routeCatalogRefreshMu    sync.Mutex
-	routeCatalog             *routeCatalogSnapshot
-	routeCatalogTTL          time.Duration
-	routeCatalogMaxStale     time.Duration
-	routeCatalogVersion      int64
-	routeHealthMu            sync.Mutex
-	routeHealthBlocked       map[string]time.Time
-	workers                  *platform.Worker
-	resourceThumbnails       resourceThumbnailWorker
-	updateManager            UpdateManager
-	readCachesOnce           sync.Once
-	concurrencyReadCache     *platform.BoundedReadCache[string, platform.RuntimeTaskPolicy]
-	textReplayReadCache      *platform.BoundedReadCache[textReplayCacheKey, *TextReplayResult]
-	routeVersionReadCache    *platform.BoundedReadCache[string, int64]
-	geminiCacheLocks         map[string]*geminiCacheKeyLock
-	routeCatalogRetryAt      time.Time
-	routeCatalogRefreshError error
-	skills                   *skills.Service
-	tools                    *tools.Service
-	prompts                  *prompts.Service
-	auth                     *auth.Service
-	sms                      *sms.Service
-	canvas                   *canvas.Service
-	canvasRealtime           *canvas.RealtimeHub
-	workbench                *workbench.Service
-	thumbnails               thumbnailQueue
-	videoLinkParserOnce      sync.Once
-	videoLinkParserSvc       *videoparser.Service // 参考视频多平台链接解析，首次使用时按环境变量初始化；测试可预先注入
-	poseLibrary              *poselibrary.Service
-	inspirationFeed          *inspirations.Service
-	piRunnerMu               sync.Mutex
-	piRunnerWg               sync.WaitGroup
-	piRunners                map[string]context.CancelFunc
+	replicationIdentification replicationIdentificationState
+	douyin                    douyinState
+	repo                      *repository.Repository
+	creditClock               func() time.Time
+	dataDir                   string
+	profileAvatarModerator    func(context.Context, []byte) (auth.ProfileAvatarDecision, error)
+	cancelMu                  sync.Mutex
+	registrationMu            sync.Mutex
+	emailCodeMu               sync.Mutex
+	redeemBatchMu             sync.Mutex
+	billingAutoRefund         billingAutoRefundScan
+	storageMu                 sync.Mutex
+	storageTestMu             sync.Mutex
+	workerRuntimeMu           sync.Mutex
+	agentSchedulerMu          sync.Mutex
+	agentSchedulerWake        chan struct{}
+	taskDispatcherWake        chan struct{}
+	videoReplicationSyncWake  chan struct{}
+	geminiCacheLockMu         sync.Mutex
+	agentSchedulerCursor      string
+	agentConflictStreak       map[string]int
+	activeStorageTests        map[string]bool
+	characterTaskMu           sync.Mutex
+	activeCancels             map[string]context.CancelFunc
+	pendingStorage            map[string]int64
+	storageStatusMu           sync.Mutex
+	storageStatusCache        map[string]storageStatusEntry
+	coordinator               *platform.Coordinator
+	platform                  *platform.Service
+	taskBillingCoordinator    *taskBillingCoordinator
+	taskTerminalCoordinator   *taskTerminalCoordinator
+	taskRouteExecutor         *taskRouteExecutor
+	taskWorkerCoordinator     *taskWorkerCoordinator
+	taskLifecycleCoordinator  *taskLifecycleCoordinator
+	runtimeErr                error
+	pluginRuntime             *pluginRuntime
+	pluginRuntimeErr          error
+	paymentRegistry           *payment.Registry
+	workerID                  string
+	routeCatalogMu            sync.RWMutex
+	routeCatalogRefreshMu     sync.Mutex
+	routeCatalog              *routeCatalogSnapshot
+	routeCatalogTTL           time.Duration
+	routeCatalogMaxStale      time.Duration
+	routeCatalogVersion       int64
+	routeHealthMu             sync.Mutex
+	routeHealthBlocked        map[string]time.Time
+	workers                   *platform.Worker
+	resourceThumbnails        resourceThumbnailWorker
+	updateManager             UpdateManager
+	readCachesOnce            sync.Once
+	concurrencyReadCache      *platform.BoundedReadCache[string, platform.RuntimeTaskPolicy]
+	textReplayReadCache       *platform.BoundedReadCache[textReplayCacheKey, *TextReplayResult]
+	routeVersionReadCache     *platform.BoundedReadCache[string, int64]
+	geminiCacheLocks          map[string]*geminiCacheKeyLock
+	routeCatalogRetryAt       time.Time
+	routeCatalogRefreshError  error
+	skills                    *skills.Service
+	tools                     *tools.Service
+	prompts                   *prompts.Service
+	auth                      *auth.Service
+	sms                       *sms.Service
+	canvas                    *canvas.Service
+	canvasRealtime            *canvas.RealtimeHub
+	workbench                 *workbench.Service
+	thumbnails                thumbnailQueue
+	videoLinkParserOnce       sync.Once
+	videoLinkParserSvc        *videoparser.Service // 参考视频多平台链接解析，首次使用时按环境变量初始化；测试可预先注入
+	poseLibrary               *poselibrary.Service
+	inspirationFeed           *inspirations.Service
+	piRunnerMu                sync.Mutex
+	piRunnerWg                sync.WaitGroup
+	piRunners                 map[string]context.CancelFunc
 	// piRunnerRestarts 记录审批恢复时旧会话仍在收尾的运行，旧会话退出后再启动一次。
 	piRunnerRestarts map[string]struct{}
 	piRunnersClosed  bool
@@ -190,7 +192,7 @@ func newService(repo *repository.Repository, dataDir string) *Service {
 			paymentRegistry = dynamic
 		}
 	}
-	service := &Service{repo: repo, dataDir: dataDir, profileAvatarModerator: auth.ModerateProfileAvatar, activeStorageTests: make(map[string]bool), activeCancels: make(map[string]context.CancelFunc), agentConflictStreak: make(map[string]int), agentSchedulerWake: make(chan struct{}, 1), taskDispatcherWake: make(chan struct{}, 1), piRunners: make(map[string]context.CancelFunc), coordinator: coordinator, runtimeErr: err, pluginRuntime: pluginRuntime, pluginRuntimeErr: pluginRuntimeErr, paymentRegistry: paymentRegistry, workerID: newID(), routeCatalogTTL: 30 * time.Second, routeCatalogMaxStale: 5 * time.Minute, routeHealthBlocked: make(map[string]time.Time), geminiCacheLocks: make(map[string]*geminiCacheKeyLock)}
+	service := &Service{repo: repo, dataDir: dataDir, profileAvatarModerator: auth.ModerateProfileAvatar, activeStorageTests: make(map[string]bool), activeCancels: make(map[string]context.CancelFunc), agentConflictStreak: make(map[string]int), agentSchedulerWake: make(chan struct{}, 1), taskDispatcherWake: make(chan struct{}, 1), videoReplicationSyncWake: make(chan struct{}, 1), piRunners: make(map[string]context.CancelFunc), coordinator: coordinator, runtimeErr: err, pluginRuntime: pluginRuntime, pluginRuntimeErr: pluginRuntimeErr, paymentRegistry: paymentRegistry, workerID: newID(), routeCatalogTTL: 30 * time.Second, routeCatalogMaxStale: 5 * time.Minute, routeHealthBlocked: make(map[string]time.Time), geminiCacheLocks: make(map[string]*geminiCacheKeyLock)}
 	service.taskBillingCoordinator = newTaskBillingCoordinator(service.repo)
 	service.taskTerminalCoordinator = newTaskTerminalCoordinator(service)
 	service.taskRouteExecutor = newTaskRouteExecutor(service)

@@ -72,6 +72,8 @@ test("NezhaGate Seedance 2.5 exposes variable duration and multimodal references
     assert.equal(video.references.maxVideos, 10);
     assert.equal(video.references.maxAudios, 10);
     assert.deepEqual(normalizeVideoValue(video, { seconds: "31", ratio: "21:9", resolution: "4k" }), { seconds: "30", ratio: "16:9", resolution: "720P" });
+});
+
 test("video order profiles follow the protocol across upstream model renames", () => {
     for (const model of ["", "Studio/Cut-V3", "新档位-Preview"]) {
         const video = defaultModelCapabilityConfig("video-order-v1", model).video!;

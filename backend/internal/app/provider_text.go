@@ -117,15 +117,16 @@ func applyQianwenDetailThinking(body map[string]interface{}, input canvasGenerat
 	return true
 }
 
-// Honor the script editor's or hot video report's off choice when this upstream
+// Honor an explicit off choice for scripts, hot video and replication matching when this upstream
 // has no administrator-declared thinking mapping and otherwise defaults on.
 // A declared model contract, other tasks, hosts and deep choices are untouched.
 func applyQianwenViralThinking(body map[string]interface{}, input canvasGenerationInput, wire string) bool {
 	source, stage := metadataString(input.Metadata, "source"), metadataString(input.Metadata, "stage")
 	script := source == "viral-script" && stage == "planning"
 	hotVideo := source == sceneHotAnalysis && stage == "video" && len(input.ReferenceVideos) > 0 && qwenOmniChatVideo(input.Config)
+	structure := source == "video-replication" && stage == "structure" && input.Config.Model == "qwen3.8-omni-flash"
 	if wire != protocol.TextWireChatCompletion ||
-		(!script && !hotVideo) ||
+		(!script && !hotVideo && !structure) ||
 		input.TextOptions.ThinkingLevel != ThinkingLevelOff ||
 		(input.Config.CapabilityConfig != nil && input.Config.CapabilityConfig.Text != nil && input.Config.CapabilityConfig.Text.Thinking != nil) {
 		return false
