@@ -1325,10 +1325,9 @@ func (s *Service) planViralScripts(ctx context.Context, userID string, project *
 		cfg.TextThinkingLevel = ThinkingLevelOff
 	}
 	cfg.TextMetadata = map[string]any{"source": "viral-script", "stage": "planning"}
-	// A shot-rich JSON response needs a task-sized output allowance. Provider
-	// defaults can truncate it; ecommerceMultimodalJSON caps this to the saved
-	// model capability rather than changing the administrator's ceiling.
-	cfg.TextOutputTokens = 4096 + min(viralMaxShots, p.TargetSeconds*2)*512
+	// A shot-rich JSON response needs a task-sized output allowance, bounded so
+	// short scripts cannot burn hundreds of seconds in an upstream repetition loop.
+	cfg.TextOutputTokens = viralScriptOutputTokens(p.TargetSeconds)
 	count := options.Count
 	if count < 1 {
 		count = 1
@@ -1665,7 +1664,11 @@ func (s *Service) planViralScripts(ctx context.Context, userID string, project *
 							progress("正在精简超时对白，保留原分段和总时长", 69)
 						}
 						if speechRepairs > 1 {
-							lines = "请进一步缩短至预算的七成，逐镜保留编号与音色标签。\n" + lines
+							if viralVoiceLabel.MatchString(lines) {
+								lines = "请进一步缩短至 maxChinese/maxWords 的七成以内，逐镜保留编号与原有 @音频 标签。\n" + lines
+							} else {
+								lines = "请进一步缩短至 maxChinese/maxWords 的七成以内，保留原有说话人格式，禁止添加 @ 符号或标签。\n" + lines
+							}
 						}
 						return s.shortenStudioSpeech(ctx, cfg, project.ID, lines, out)
 					})
@@ -1679,6 +1682,14 @@ func (s *Service) planViralScripts(ctx context.Context, userID string, project *
 				finalCfg := cfg
 				if chunked {
 					finalCfg.TextTimeout = min(cfg.TextTimeout, 60*time.Second)
+				} else {
+					maxCallTimeout := 90 * time.Second
+					if p.TargetSeconds > 30 {
+						maxCallTimeout = 120 * time.Second
+					}
+					if finalCfg.TextTimeout <= 0 || finalCfg.TextTimeout > maxCallTimeout {
+						finalCfg.TextTimeout = maxCallTimeout
+					}
 				}
 				var script ViralScript
 				callCtx := ctx
@@ -1701,11 +1712,20 @@ func (s *Service) planViralScripts(ctx context.Context, userID string, project *
 					}
 					script, planErr = s.planViralScriptChunks(callCtx, cfg, project.ID, system, brief+feedback, batchInputs, p.TargetSeconds, segmentCuts, referenceNumbers, availableImages, availableVoices, report)
 				} else {
-					planErr = s.videoReplicationChatJSON(callCtx, cfg, "planning", project.ID, system, prompt+feedback, nil, nil, &script)
+					planErr = s.videoReplicationChatJSON(callCtx, finalCfg, "planning", project.ID, system, prompt+feedback, nil, nil, &script)
 				}
 				if err := planErr; err != nil {
 					if attempt < maxAttempts-1 && errors.Is(err, errEcommerceInvalidJSON) {
+						if i == 0 {
+							progress("模型返回格式异常，正在重新生成分镜", 62)
+						}
 						feedback += "\n上次输出不是完整合法JSON。请重新输出完整单个JSON对象，不用Markdown或前后说明；字符串中的双引号需转义，所有括号闭合，逐项遵守叙事结构与时间轴。"
+						continue
+					}
+					if attempt < maxAttempts-1 && errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
+						if i == 0 {
+							progress("分镜生成响应较慢，正在重试", 62)
+						}
 						continue
 					}
 					errs[i] = err
@@ -1758,6 +1778,9 @@ func (s *Service) planViralScripts(ctx context.Context, userID string, project *
 						if p.GenerateAudio && !options.DisplayOnly {
 							if err := fitDialogue(&normalized); err != nil {
 								if options.Mode == "studio" && attempt+1 < maxAttempts {
+									if i == 0 {
+										progress("对白仍超时，正在按时长重新调整分镜", 62)
+									}
 									feedback += "\n" + err.Error()
 									continue
 								}
