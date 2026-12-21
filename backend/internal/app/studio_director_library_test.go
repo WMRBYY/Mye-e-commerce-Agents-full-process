@@ -20,7 +20,7 @@ func TestStudioAllDirectorCards(t *testing.T) {
 		}
 	}
 	t.Log(counts)
-	if counts["studio"] != 363 || counts["drama-style"] != len(viraldirector.DramaStyles) {
+	if counts["studio"] != 390 || counts["drama-style"] != len(viraldirector.DramaStyles) {
 		t.Fatal(counts)
 	}
 	for id := range viraldirector.Formats {

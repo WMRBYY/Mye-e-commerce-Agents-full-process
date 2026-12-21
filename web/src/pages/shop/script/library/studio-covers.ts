@@ -47,6 +47,7 @@ const aliases: Record<string, string> = {
     "small-test": "contrast",
     quiet: "sound",
     "camera-reveal": "matchcut",
+    "alien-science-commerce": "science-commerce",
 };
 
 export function studioCover(id: string) {

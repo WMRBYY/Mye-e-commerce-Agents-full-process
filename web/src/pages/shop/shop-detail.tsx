@@ -6,7 +6,6 @@ import { ArrowUp, Ban, Globe, Grid2X2, Image, LoaderCircle, Plus, Rows3, Search,
 import { useEffect, useEffectEvent, useMemo, useRef, useState, type ClipboardEvent } from "react";
 import { createPortal } from "react-dom";
 
-import { CanvasImagePreview } from "@/components/canvas/media-gallery-preview";
 import { ModelPicker } from "@/components/model-picker";
 import { RollingCreditAmount } from "@/components/rolling-credit-text";
 import { AntTooltip } from "@/components/ui/base/tooltip/ant-tooltip";
@@ -18,13 +17,12 @@ import { localForageStorageForScope } from "@/lib/localforage-storage";
 import { modelCapabilityConfigFor } from "@/lib/model-capabilities";
 import { getActiveUserScope } from "@/lib/user-scope";
 import { useCommerceAdminModels, useCommerceDisplayConfig } from "@/pages/ecommerce/admin-models";
-import { formatCommerceCredits } from "@/pages/ecommerce/catalog";
+import { formatCommerceCredits, imageSizeLabel } from "@/pages/ecommerce/catalog";
 import { COMMERCE_IMAGE_ACCEPT, importCommerceImageTransfer, mightContainCommerceImage, readCommerceImageTransfer, type CommerceImageTransfer } from "@/pages/ecommerce/image-transfer";
 import { commerceInputSignature } from "@/pages/ecommerce/planner";
 import { ecommerceHistoryCovers } from "@/pages/ecommerce/project-history";
 import { deleteEcommerceProjects, emptyEcommerceDraft, listEcommerceProjects, projectDraft, type EcommerceDraft, type EcommercePackageProduct, type EcommercePackageSlot, type EcommerceProject, type EcommerceReference } from "@/services/api/ecommerce";
 import { ApiError } from "@/services/api/request";
-import { resourceStorageKey, resourceVariantUrl } from "@/services/api/resources";
 import { subscribeGenerationTasks, type GenerationTask } from "@/services/api/task-center";
 import { logicalModelIDForConfig, resolveModelChannel, selectableModelsByCapability, useEffectiveConfig } from "@/stores/use-config-store";
 import { useUserStore } from "@/stores/use-user-store";
@@ -44,6 +42,7 @@ import {
     PACKAGE_REFERENCE_LIMIT,
     readPackageRecognition,
     referenceOutputSlots,
+    resolveReferenceOutputRatio,
     submitDetailExecution,
     submitPackageRecognition,
     updateDetailPromptReferences,
@@ -51,15 +50,19 @@ import {
     withPackageProduct,
 } from "./detail-execution";
 import { useDetailRuns } from "./detail-runs";
+import { DetailMediaStack } from "./detail-media-stack";
 import { ResizablePanes } from "./resizable-panes";
 import { ScriptPop } from "./script/script-spec";
 import { defaultWebSearchPlatforms, ECOMMERCE_WEB_SEARCH_PLATFORMS, PackageFooterControls, PackageOutputControls, PackageProductInfoModal, packageProductFieldCount } from "./shop-auto-package-fields";
 import { ShopDetailWorks } from "./shop-detail-works";
+import { ShopRecognitionStage, ShopThumbScanOverlay, type RecognitionLiveState } from "./shop-recognition-stage";
+import { createSharedCard3DTiltHandlers, useCard3DTilt } from "./use-card-3d-tilt";
 
 import "@/pages/ecommerce/agent-theme.css";
 import "./shop-detail.css";
 import "./shop-detail-params.css";
 import "./shop-auto-package.css";
+import "./shop-detail-premium.css";
 
 const SCENES = [
     { id: "main", label: "主图", summary: "生成 1 张商品列表首图", icon: Image },
@@ -104,43 +107,10 @@ function restoreDraft(draft: EcommerceDraft) {
     };
 }
 
-function Thumbs({ items, onRemove }: { items: EcommerceReference[]; onRemove: (resourceId: string) => void }) {
-    const [previewId, setPreviewId] = useState<string | null>(null);
-    const previewIndex = items.findIndex((item) => item.resourceId === previewId);
-    const preview = items[previewIndex];
-    return (
-        <>
-            {items.map((item, index) => (
-                <span key={item.resourceId} className="sdx-thumb" data-long={hasDetailLongReference([item]) || undefined}>
-                    <button type="button" className="sdx-thumb-preview" aria-label={`放大查看${item.name || `参考图 ${index + 1}`}`} onClick={() => setPreviewId(item.resourceId)}>
-                        <img src={resourceVariantUrl(item.resourceId, "thumbnail")} alt="" draggable={false} />
-                    </button>
-                    <button type="button" className="sdx-thumb-remove" aria-label={`移除${item.name || `图片 ${index + 1}`}`} onClick={() => onRemove(item.resourceId)}>
-                        <X className="size-3" />
-                    </button>
-                </span>
-            ))}
-            {preview ? (
-                <CanvasImagePreview
-                    storageKey={resourceStorageKey(preview.resourceId)}
-                    previewSrc={resourceVariantUrl(preview.resourceId, "thumbnail")}
-                    alt={preview.name || `参考图 ${previewIndex + 1}`}
-                    navigation={{
-                        index: previewIndex,
-                        total: items.length,
-                        onPrevious: () => setPreviewId(items[(previewIndex - 1 + items.length) % items.length].resourceId),
-                        onNext: () => setPreviewId(items[(previewIndex + 1) % items.length].resourceId),
-                    }}
-                    onClose={() => setPreviewId(null)}
-                />
-            ) : null}
-        </>
-    );
-}
-
 function UploadTile({ label, hint, busy, disabled, big, onTransfer }: { label: string; hint?: string; busy: boolean; disabled: boolean; big?: boolean; onTransfer: (transfer: CommerceImageTransfer) => void }) {
     const input = useRef<HTMLInputElement>(null);
     const [drag, setDrag] = useNativeDropState();
+    const tilt = useCard3DTilt({ maxTilt: 6 });
     return (
         <div className="sdx-upload-tile">
             <input
@@ -162,6 +132,7 @@ function UploadTile({ label, hint, busy, disabled, big, onTransfer }: { label: s
                 data-drag={drag || undefined}
                 disabled={disabled}
                 aria-busy={busy}
+                {...tilt}
                 onClick={() => input.current?.click()}
                 onDragOver={(event) => {
                     if (!mightContainCommerceImage(event.dataTransfer)) return;
@@ -171,6 +142,7 @@ function UploadTile({ label, hint, busy, disabled, big, onTransfer }: { label: s
                 onDragLeave={() => setDrag(false)}
                 onDrop={(event) => {
                     event.preventDefault();
+                    event.stopPropagation();
                     setDrag(false);
                     if (!disabled) onTransfer(readCommerceImageTransfer(event.dataTransfer));
                 }}
@@ -268,10 +240,13 @@ function ShopDetailWorkspace({ scope, userId }: { scope?: string; userId?: strin
     const [sceneSettings, setSceneSettings] = useState<SceneSettings>({});
     const [draftReady, setDraftReady] = useState(false);
     const [uploading, setUploading] = useState<UploadKind>();
+    const [expandedUploadKind, setExpandedUploadKind] = useState<UploadKind | null>(null);
+    const mediaRowRef = useRef<HTMLDivElement>(null);
     const uploadLock = useRef(false);
     const materialRevision = useRef(0);
     const [editor, setEditor] = useState<ProductEditor>();
     const [recognitionBusy, setRecognitionBusy] = useState(false);
+    const [recognitionLive, setRecognitionLive] = useState<RecognitionLiveState>();
     const [recognitionError, setRecognitionError] = useState("");
     const [recognitionTask, setRecognitionTask] = useState<GenerationTask>();
     const recognitionRequest = useRef<RecognitionRequest>(undefined);
@@ -401,7 +376,8 @@ function ShopDetailWorkspace({ scope, userId }: { scope?: string; userId?: strin
     const profile = imageModel ? modelCapabilityConfigFor(config, imageModel).image : undefined;
     const { sizes: ratioValues, defaultSize, resolutions: resolutionChoices, resolution } = packageModelOptions(profile, draft.resolution);
     const savedSlots = packageSlots(draft, ratioValues, defaultSize);
-    const referenceOutput = scene.id === "detail" && draft.detailCreationMode !== "free" ? referenceOutputSlots(savedSlots, profile, ratioValues, resolution) : { slots: savedSlots, error: "" };
+    const activeReferenceRatio = resolveReferenceOutputRatio(ratioValues, defaultSize, draft.ratio, Boolean(profile?.size.allowCustom));
+    const referenceOutput = scene.id === "detail" && draft.detailCreationMode !== "free" ? referenceOutputSlots(savedSlots, profile, ratioValues, resolution, activeReferenceRatio) : { slots: savedSlots, error: "" };
     const slots = referenceOutput.slots;
     const product = packageProduct(draft);
     const infoCount = packageProductFieldCount(product);
@@ -413,7 +389,7 @@ function ShopDetailWorkspace({ scope, userId }: { scope?: string; userId?: strin
         ...draft,
         imageModel,
         resolution,
-        ratio: slots[0]?.ratio || defaultSize,
+        ratio: longReference ? (activeReferenceRatio === "original" ? slots[0]?.ratio || defaultSize : activeReferenceRatio) : slots[0]?.ratio || defaultSize,
         autoPackage: { ...draft.autoPackage, slots, referenceAnalysisVersion: longReference ? 1 : undefined },
         agentModel: adminModels.planningModel,
         count: slots.length,
@@ -444,6 +420,7 @@ function ShopDetailWorkspace({ scope, userId }: { scope?: string; userId?: strin
                 recognitionRequest.current = receipt;
                 recognitionLock.current = true;
                 setRecognitionBusy(true);
+                setRecognitionLive({ startedAt: Date.now() });
                 const task = await deliverDetailRecognition(scope, receipt, () => submitPackageRecognition(scope, receipt.id, config, receipt.source, adminModels.visionModel));
                 if (!active || getActiveUserScope() !== scope || revision !== materialRevision.current) {
                     if (recognitionRequest.current?.id === receipt.id) recognitionLock.current = false;
@@ -455,6 +432,7 @@ function ShopDetailWorkspace({ scope, userId }: { scope?: string; userId?: strin
                 if (!active || getActiveUserScope() !== scope || revision !== materialRevision.current) return;
                 recognitionLock.current = false;
                 setRecognitionBusy(false);
+                setRecognitionLive(undefined);
                 setRecognitionError(errorText(error, "正在恢复原识别任务，请稍后"));
                 if (!clearSubmissionError(error)) timer = setTimeout(() => void restore(), 10000);
                 else restoredRecognition.current = scope;
@@ -552,6 +530,7 @@ function ShopDetailWorkspace({ scope, userId }: { scope?: string; userId?: strin
         recognitionLock.current = false;
         setRecognitionTask(undefined);
         setRecognitionBusy(false);
+        setRecognitionLive(undefined);
         setRecognitionError("");
         setGenerationError("");
         generationRequest.current = undefined;
@@ -659,6 +638,7 @@ function ShopDetailWorkspace({ scope, userId }: { scope?: string; userId?: strin
         if (!scope || recognitionLock.current || recognitionReason) return;
         recognitionLock.current = true;
         setRecognitionBusy(true);
+        setRecognitionLive({ startedAt: Date.now() });
         setRecognitionError("");
         const input = withPackageProduct({ ...source, autoPackage: { ...source.autoPackage, slots: editedOutline.length === slots.length ? editedOutline : slots } }, editedProduct);
         const inputSignature = commerceInputSignature(input);
@@ -677,6 +657,7 @@ function ShopDetailWorkspace({ scope, userId }: { scope?: string; userId?: strin
             if (getActiveUserScope() === scope) setRecognitionError(errorText(error, "识别提交失败，请重试"));
             recognitionLock.current = false;
             setRecognitionBusy(false);
+            setRecognitionLive(undefined);
         }
     };
     useEffect(() => {
@@ -684,13 +665,24 @@ function ShopDetailWorkspace({ scope, userId }: { scope?: string; userId?: strin
         const activeRequest = recognitionRequest.current;
         let finished = false;
         const receive = (task: GenerationTask) => {
-            if (finished || getActiveUserScope() !== scope || !activeRequest || recognitionRequest.current !== activeRequest || task.id !== recognitionTask.id || !["succeeded", "failed", "cancelled"].includes(task.status)) return;
+            if (finished || getActiveUserScope() !== scope || !activeRequest || recognitionRequest.current !== activeRequest || task.id !== recognitionTask.id) return;
+            if (!["succeeded", "failed", "cancelled"].includes(task.status)) {
+                const parsedStart = Date.parse(task.startedAt || task.createdAt || "");
+                setRecognitionLive((prev) => ({
+                    status: task.status,
+                    progress: task.progress,
+                    stage: task.stage,
+                    startedAt: prev?.startedAt ?? (Number.isFinite(parsedStart) && parsedStart > 0 ? parsedStart : Date.now()),
+                }));
+                return;
+            }
             finished = true;
             const request = recognitionRequest.current;
             recognitionRequest.current = undefined;
             recognitionLock.current = false;
             setRecognitionTask(undefined);
             setRecognitionBusy(false);
+            setRecognitionLive(undefined);
             if (!request) return;
             completedRecognition.current = request.id;
             try {
@@ -776,12 +768,15 @@ function ShopDetailWorkspace({ scope, userId }: { scope?: string; userId?: strin
     };
     const pendingRuns = runs.filter((run) => run.scope === scope && (!run.projectId || !(projects || []).some((project) => project.id === run.projectId)));
 
+    const navTilt = useMemo(() => createSharedCard3DTiltHandlers(6), []);
+    const infoTilt = useCard3DTilt({ maxTilt: 5 });
+
     const left = (
         <nav className="sdx-nav" aria-label="详情功能">
             <h3>详情图</h3>
             <LayoutGroup id="sdx-nav">
                 {SCENES.map((item) => (
-                    <button key={item.id} type="button" className="sdx-nav-item" data-active={item.id === scene.id || undefined} aria-pressed={item.id === scene.id} onClick={() => chooseScene(item)}>
+                    <button key={item.id} type="button" className="sdx-nav-item" data-active={item.id === scene.id || undefined} aria-pressed={item.id === scene.id} {...navTilt} onClick={() => chooseScene(item)}>
                         {item.id === scene.id ? <motion.span layoutId="sdx-nav-active" className="sdx-nav-active" transition={reduced ? { duration: 0 } : { type: "spring", stiffness: 480, damping: 38 }} /> : null}
                         <span className="sdx-art sdx-package-art">
                             <item.icon className="size-4" />
@@ -801,24 +796,41 @@ function ShopDetailWorkspace({ scope, userId }: { scope?: string; userId?: strin
         const items = primary ? draft.references : layoutReferences;
         const required = primary || (scene.id === "detail" && !freeCreation);
         const label = primary ? "商品图" : "参考图";
+        const scanning = recognitionBusy && (primary || longReference || layoutReferences.length > 0);
+        const isExpanded = expandedUploadKind === kind && items.length > 0;
         return (
-            <div className={`sdx-upload-col${primary ? "" : " sdx-package-reference"}`} data-required={required || undefined} onPaste={(event) => pasteImages(event, kind)}>
+            <div className={`sdx-upload-col${primary ? "" : " sdx-package-reference"}`} data-required={required || undefined} data-expanded={isExpanded ? "true" : undefined} data-scanning={scanning || undefined} onPaste={(event) => pasteImages(event, kind)}>
                 <div className="sdx-label">
                     {label} <em className={required ? "is-required" : undefined}>{required ? "必传" : "选填"}</em>
                     <small>{items.length ? `${items.length} / ${refLimit[kind]} 张` : `最多 ${refLimit[kind]} 张`}</small>
                 </div>
-                <div className="sdx-upload" data-has-images={items.length > 0 || undefined}>
-                    <Thumbs items={items} onRemove={(id) => removeImage(id, kind)} />
-                    {items.length < refLimit[kind] ? (
+                <div className="sdx-upload" data-has-images={items.length > 0 || undefined} data-scanning={scanning || undefined}>
+                    {items.length > 0 ? (
+                        <DetailMediaStack
+                            items={items}
+                            label={label}
+                            max={refLimit[kind]}
+                            required={required}
+                            expandDirection={primary ? "right" : "left"}
+                            boundaryRef={mediaRowRef}
+                            scanning={scanning}
+                            uploading={uploading === kind}
+                            disabled={!draftReady || Boolean(uploading) || recognitionBusy}
+                            onTransfer={(transfer) => void importImages(transfer, kind)}
+                            onRemove={(id) => removeImage(id, kind)}
+                            onExpandedChange={(open) => setExpandedUploadKind((prev) => (open ? kind : prev === kind ? null : prev))}
+                            renderScanOverlay={() => <ShopThumbScanOverlay />}
+                        />
+                    ) : (
                         <UploadTile
                             big={required}
-                            label={items.length ? `添加${label}` : `上传${label}`}
-                            hint={primary && !items.length ? "点击、拖入或粘贴" : undefined}
+                            label={`上传${label}`}
+                            hint={primary ? "点击、拖入或粘贴" : undefined}
                             busy={uploading === kind}
                             disabled={!draftReady || Boolean(uploading) || recognitionBusy}
                             onTransfer={(transfer) => void importImages(transfer, kind)}
                         />
-                    ) : null}
+                    )}
                 </div>
                 <small className="sdx-hint">{primary ? "可上传多色款式、细节和拆解图" : freeCreation ? "选填，仅作为风格灵感" : "沿用每屏排版，场景按商品调性调整"}</small>
             </div>
@@ -908,7 +920,7 @@ function ShopDetailWorkspace({ scope, userId }: { scope?: string; userId?: strin
                     </motion.header>
                 </AnimatePresence>
 
-                <section className="sdx-step">
+                <section className="sdx-step" data-has-expanded-stack={expandedUploadKind ? "true" : undefined}>
                     <h2>
                         <span>1</span>上传图片
                         {referenceCount || uploading || recognitionBusy ? (
@@ -917,9 +929,15 @@ function ShopDetailWorkspace({ scope, userId }: { scope?: string; userId?: strin
                             </Button>
                         ) : null}
                     </h2>
-                    <div className="sdx-package-media">
+                    <div className="sdx-package-media" ref={mediaRowRef}>
                         {uploads("product")}
-                        <div className="sdx-info" aria-busy={recognitionBusy}>
+                        <div className="sdx-info" aria-busy={recognitionBusy} data-analyzing={recognitionBusy || undefined} {...infoTilt}>
+                            {recognitionBusy ? (
+                                <>
+                                    <span className="sdx-analyze-ambient" aria-hidden="true" />
+                                    <span className="sdx-analyze-top-beam" aria-hidden="true" />
+                                </>
+                            ) : null}
                             <div className="sdx-info-title">
                                 <strong>商品信息</strong>
                                 {infoCount ? <small data-filled>已填 {infoCount} 项</small> : null}
@@ -959,39 +977,54 @@ function ShopDetailWorkspace({ scope, userId }: { scope?: string; userId?: strin
                                     })}
                                 </div>
                             ) : null}
-                            <dl>
+                            <dl className="sdx-info-grid">
                                 {summaryRows.map(([label, value], index) => (
-                                    <div className="contents" key={label}>
+                                    <div className="sdx-info-field" key={label}>
                                         <dt>{label}</dt>
-                                        <dd title={value}>{recognitionBusy ? <i className="sdx-info-placeholder" data-short={index === 1 || undefined} aria-hidden /> : value || "—"}</dd>
+                                        <dd title={value}>{recognitionBusy ? <i className="sdx-info-placeholder" data-short={index === 1 || undefined} data-row={index} aria-hidden /> : value || "—"}</dd>
                                     </div>
                                 ))}
                             </dl>
-                            {extraFields > 0 && !recognitionBusy ? <small>另有 {extraFields} 项资料</small> : null}
-                            {!draft.references.length ? <small>添加商品图后可识别资料</small> : null}
-                            {recognitionBusy ? <small role="status">{longReference ? "正在逐段读取参考图，确认每屏布局与比例" : "Agent 正在读取图片并拟定逐张内容"}</small> : null}
+                            {recognitionBusy ? (
+                                <ShopRecognitionStage
+                                    longReference={longReference}
+                                    webSearchEnabled={webSearchEnabled}
+                                    platformCount={activeWebSearchPlatforms.length}
+                                    productCount={draft.references.length}
+                                    referenceCount={layoutReferences.length}
+                                    live={recognitionLive}
+                                />
+                            ) : null}
                             {recognitionError && !editor ? (
                                 <p className="sdx-info-error" role="alert">
                                     {recognitionError}
                                 </p>
-                            ) : draft.references.length && recognitionReason && !recognitionBusy ? (
-                                <small>{recognitionReason}</small>
                             ) : null}
-                            <div className="sdx-info-actions">
-                                {draft.references.length ? (
-                                    <Button className="sdx-recognize" size="small" disabled={Boolean(recognitionReason) || recognitionBusy} loading={recognitionBusy} title={recognitionReason || undefined} onClick={() => void recognize()}>
-                                        {recognitionLabel}
-                                        {recognitionCost !== null && !recognitionBusy ? (
-                                            <span className="sdx-recognition-credit">
-                                                <CreditStar />
-                                                {formatCommerceCredits(recognitionCost)} 积分
-                                            </span>
-                                        ) : null}
-                                    </Button>
+                            <div className="sdx-info-foot">
+                                {extraFields > 0 && !recognitionBusy ? (
+                                    <small>另有 {extraFields} 项资料</small>
+                                ) : !draft.references.length ? (
+                                    <small>添加商品图后可识别资料</small>
+                                ) : draft.references.length && recognitionReason && !recognitionBusy ? (
+                                    <small>{recognitionReason}</small>
                                 ) : null}
-                                <Button size="small" type={draft.references.length ? "default" : "text"} disabled={!draftReady || recognitionBusy} onClick={openEditor}>
-                                    {infoCount ? "修改" : "手动填写"}
-                                </Button>
+                                <div className="sdx-info-actions">
+                                    {draft.references.length ? (
+                                        <Button className="sdx-recognize" size="small" data-analyzing={recognitionBusy || undefined} disabled={Boolean(recognitionReason) || recognitionBusy} title={recognitionReason || undefined} onClick={() => void recognize()}>
+                                            {recognitionBusy ? <LoaderCircle className="sdx-recognize-spin size-3.5" aria-hidden /> : null}
+                                            <span>{recognitionLabel}</span>
+                                            {recognitionCost !== null && !recognitionBusy ? (
+                                                <span className="sdx-recognition-credit">
+                                                    <CreditStar />
+                                                    {formatCommerceCredits(recognitionCost)} 积分
+                                                </span>
+                                            ) : null}
+                                        </Button>
+                                    ) : null}
+                                    <Button size="small" type={draft.references.length ? "default" : "text"} disabled={!draftReady || recognitionBusy} onClick={openEditor}>
+                                        {infoCount ? "修改" : "手动填写"}
+                                    </Button>
+                                </div>
                             </div>
                         </div>
                         {uploads("layout")}
@@ -1017,15 +1050,27 @@ function ShopDetailWorkspace({ scope, userId }: { scope?: string; userId?: strin
                         detailCountLocked={longReference}
                         detailMinimum={longReference ? layoutReferences.length : undefined}
                         referenceScreens={longReference ? slots : undefined}
+                        referenceRatio={longReference ? activeReferenceRatio : undefined}
+                        allowCustomRatio={Boolean(profile?.size.allowCustom)}
+                        onReferenceRatioChange={
+                            longReference
+                                ? (nextRatio) => {
+                                      setGenerationError("");
+                                      update({ ratio: nextRatio });
+                                  }
+                                : undefined
+                        }
                         detailHint={
                             scene.id === "detail"
                                 ? freeCreation
                                     ? `可设 1–${PACKAGE_OUTPUT_LIMIT} 屏，按商品、补充要求与知识库策划，统一配色和上下衔接`
                                     : !layoutReferences.length
-                                      ? "上传参考图后，自动识别分屏与比例"
+                                      ? "上传参考图后，自动识别分屏与版式；可随时选择生成比例"
                                       : autoScreens
-                                        ? "点击自动识别，确定参考图的屏数与比例"
-                                        : "按参考原屏顺序、比例与版式逐屏临摹"
+                                        ? `点击自动识别分屏；生成时按 ${activeReferenceRatio === "original" ? "原屏比例" : imageSizeLabel(activeReferenceRatio)} 智能适配填充，无缝拼接成完整长图`
+                                        : activeReferenceRatio === "original"
+                                          ? "按参考原屏顺序、比例与版式逐屏临摹，上下屏无缝衔接"
+                                          : `已按 ${imageSizeLabel(activeReferenceRatio)} 比例智能适配填充，上下屏无缝衔接成完整长图`
                                 : undefined
                         }
                         model={
@@ -1197,7 +1242,7 @@ function ShopDetailWorkspace({ scope, userId }: { scope?: string; userId?: strin
         <>
             <ResizablePanes
                 storageKey="shop-detail"
-                className={`sp-page sdx-page sdx-package ms-scope sdx-mobile-${mobileView}`}
+                className={`sp-page sdx-page sdx-package sdx-premium ms-scope sdx-mobile-${mobileView}`}
                 defaults={{ left: 200, right: 380 }}
                 leftLimits={{ min: 170, max: 360 }}
                 rightLimits={{ min: 270, max: 1200 }}

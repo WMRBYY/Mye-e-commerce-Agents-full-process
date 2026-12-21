@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // 快手：2026-11-05 实测，PC 页 www.kuaishou.com/short-video 多数时候只返回脚本外壳，
@@ -130,6 +131,26 @@ func kuaishouResult(photo map[string]any, id string) (*Result, error) {
 	result := &Result{Meta: Metadata{ID: id, Title: stringField(photo, "caption"), Author: firstNonEmpty(stringField(photo, "userName"), stringField(photo, "authorName"))}}
 	result.Meta.DurationMs = int64Field(photo, "duration")
 	result.Meta.CoverURL = firstURL(photo["coverUrls"])
+	if ts := int64Field(photo, "timestamp"); ts > 0 {
+		if ts > 1e11 {
+			ts = ts / 1000
+		}
+		t := time.Unix(ts, 0).UTC()
+		result.Meta.PublishedAt = &t
+	}
+	views := optionalInt64Field(photo, "viewCount")
+	if views == nil {
+		views = optionalInt64Field(photo, "playCount")
+	}
+	stats := &WorkStats{
+		Views:    views,
+		Likes:    optionalInt64Field(photo, "likeCount"),
+		Comments: optionalInt64Field(photo, "commentCount"),
+		Shares:   optionalInt64Field(photo, "shareCount"),
+	}
+	if !stats.empty() {
+		result.Meta.Stats = stats
+	}
 	width, height := int(int64Field(photo, "width")), int(int64Field(photo, "height"))
 	urls, _ := photo["mainMvUrls"].([]any)
 	for _, item := range urls {
@@ -168,6 +189,38 @@ func int64Field(m map[string]any, key string) int64 {
 		return n
 	}
 	return 0
+}
+
+func optionalInt64Field(m map[string]any, key string) *int64 {
+	if m == nil {
+		return nil
+	}
+	raw, exists := m[key]
+	if !exists || raw == nil {
+		return nil
+	}
+	switch value := raw.(type) {
+	case json.Number:
+		if n, err := value.Int64(); err == nil && n >= 0 {
+			return &n
+		}
+		if f, err := value.Float64(); err == nil && f >= 0 {
+			n := int64(f)
+			return &n
+		}
+	case float64:
+		if value >= 0 {
+			n := int64(value)
+			return &n
+		}
+	case int64:
+		if value >= 0 {
+			return &value
+		}
+	case string:
+		return parseCompactCount(value)
+	}
+	return nil
 }
 
 func firstURL(value any) string {

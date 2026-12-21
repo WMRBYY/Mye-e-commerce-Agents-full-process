@@ -10,8 +10,8 @@ import (
 func kb05CommercialCopywritingKnowledge() []model.EcommerceKnowledgeEntry {
 	specs := []struct{ id, title, guidance string }{
 		{
-			"kb05-headline-writing", "标题写作与注意力捕获",
-			"标题写作五原则：1) 具体化(用数字、场景、动作代替形容词) 2) 利益导向(说收益而非特征) 3) 制造悬念(激发好奇但不标题党) 4) 情感共鸣(触及痛点或愿望) 5) 简洁有力(移动端8-16字,PC端12-24字)。标题公式：场景+痛点+解决方案(如'深夜喂奶不再手忙脚乱')、数字+利益点(如'3步完成清洗')、动作+场景(如'随身携带的音乐空间')。避免：空泛形容词堆砌('高端大气')、绝对化表述('最佳选择')、虚假承诺('100%有效')。",
+			"kb05-headline-writing", "花瓣高转化双行标题公式（严禁散文与乱码）",
+			"花瓣高赞详情页双行标题模板：首行4-8字深墨#221815钩子/功能（如「一杯双饮」「独立茶滤」「防滑包底」「拱形提手」），次行6-10字中灰#666666利益回报（如「随心切换不粘口红」「茶水分离不喝渣」「稳放护桌少磕碰」「一拎即走解放双手」）。右侧英文微标只允许真实2-3词短语（严禁出现Lorem ipsum/placeholder乱码）。严禁软弱散文日记腔（「忙里也能小口喝」「给午后留杯茶」「家里的随手喝水角」「杯底，多一圈包覆」「喝完收好再出发」），严禁虚构未证实参数/材质/认证。",
 		},
 		{
 			"kb05-body-copy-structure", "正文结构与说服逻辑",
@@ -70,7 +70,7 @@ func kb05CommercialCopywritingKnowledge() []model.EcommerceKnowledgeEntry {
 			PlatformsJSON:   "[]",
 			LanguagesJSON:   "[]",
 			SourceURL:       "builtin://meiyeai/kb05-commercial-copywriting",
-			Version:         "kb05-v1-20261030",
+			Version:         "kb05-v3-20261220",
 			TrustLevel:      "first_party",
 			ReviewStatus:    "approved",
 			License:         "MeiYeAI KB05 Original",

@@ -292,9 +292,11 @@ export function resourceStorageKeyFromUrl(url?: string) {
     }
 }
 
-// 超过该阈值（与后端单请求 multipart 上限 50MB 一致）的本地媒体走分片上传，避免大视频导入失败。
-const CHUNK_UPLOAD_THRESHOLD = 50 << 20;
+// 超过该阈值（8MB）的本地媒体走并发分片上传（4 路并发，每片 4MB），提升大视频上传速度并避免卡在 100%。
+const CHUNK_UPLOAD_THRESHOLD = 8 << 20;
+const CHUNK_UPLOAD_CONCURRENCY = 4;
 const CHUNK_UPLOAD_RETRIES = 2;
+const CHUNK_PUT_RETRIES = 2;
 
 export async function uploadResourceFile(file: Blob, kind: "image" | "video" | "audio" | "file", meta?: ResourceUploadMeta, onProgress?: (uploadedBytes: number, totalBytes: number) => void): Promise<RemoteResource> {
     const name = meta?.fileName || (file instanceof File ? file.name : `${kind}.${extensionFromMime(file.type, kind)}`);
@@ -312,14 +314,16 @@ export async function uploadResourceFile(file: Blob, kind: "image" | "video" | "
         if (meta?.width) formData.append("width", String(Math.round(meta.width)));
         if (meta?.height) formData.append("height", String(Math.round(meta.height)));
         if (meta?.durationMs) formData.append("durationMs", String(Math.round(meta.durationMs)));
+        const maxInFlightBytes = Math.max(0, file.size - 1);
         const data = await http.post<{ resource: RemoteResource }>("/resources", formData, {
             ...scopedUploadConfig(meta, uploadRequestConfig(meta?.idempotencyKey, file.size)),
             onUploadProgress: onProgress
                 ? ({ loaded, total }) => {
-                      if (total && total > 0) onProgress(Math.min(file.size, (file.size * loaded) / total), file.size);
+                      if (total && total > 0) onProgress(Math.min(maxInFlightBytes, (file.size * loaded) / total), file.size);
                   }
                 : undefined,
         });
+        onProgress?.(file.size, file.size);
         resourceCache.set(resourceCacheKey(data.resource.id), data.resource);
         return data.resource;
     } catch (error) {
@@ -327,8 +331,7 @@ export async function uploadResourceFile(file: Blob, kind: "image" | "video" | "
     }
 }
 
-// 分片上传：POST 开始会话 → 逐片 PUT 原始二进制（每片 8MB）→ POST 合并落库。
-// 单请求体积小、可断点续传/失败重试；单文件不再受 50MB 限制（仅日/总量配额约束）。
+// 分片上传：POST 开始会话 → 4 路并发 PUT 原始二进制（每片 4MB，单调进度上限 99%）→ POST 合并落库 → 100%。
 async function uploadFileInChunks(file: Blob, name: string, kind: "image" | "video" | "audio" | "file", meta: ResourceUploadMeta | undefined, onProgress?: (uploadedBytes: number, totalBytes: number) => void) {
     // 片级失败通常意味着会话过期/网络抖动：整体重开一次会话重传（整传重试）。
     for (let attempt = 0; attempt < CHUNK_UPLOAD_RETRIES; attempt++) {
@@ -342,28 +345,85 @@ async function uploadFileInChunks(file: Blob, name: string, kind: "image" | "vid
     throw new Error("上传失败");
 }
 
-async function runChunkedUpload(file: Blob, name: string, kind: "image" | "video" | "audio" | "file", meta: ResourceUploadMeta | undefined, onProgress?: (uploadedBytes: number, totalBytes: number) => void) {
+function isRetryableChunkError(error: unknown): boolean {
+    if (error instanceof DOMException && error.name === "AbortError") return false;
+    if (error instanceof ApiError) {
+        return error.status === undefined || error.retryable;
+    }
+    return true;
+}
+
+export async function runChunkedUpload(file: Blob, name: string, kind: "image" | "video" | "audio" | "file", meta: ResourceUploadMeta | undefined, onProgress?: (uploadedBytes: number, totalBytes: number) => void) {
     const session = await http.post<{ uploadId: string; chunkSize: number; chunkCount: number }>(
         "/resources/uploads",
         { fileName: name, kind, size: file.size, width: meta?.width, height: meta?.height, durationMs: meta?.durationMs, ...(meta?.purpose ? { purpose: meta.purpose } : {}) },
         scopedUploadConfig(meta, uploadRequestConfig(meta?.idempotencyKey)),
     );
-    for (let index = 0; index < session.chunkCount; index++) {
+    const chunkLoaded = new Array<number>(session.chunkCount).fill(0);
+    const maxTransferBytes = Math.max(0, file.size - 1);
+    let lastReported = 0;
+    const reportProgress = () => {
+        if (!onProgress) return;
+        let sum = 0;
+        for (let i = 0; i < chunkLoaded.length; i++) sum += chunkLoaded[i];
+        const clamped = Math.min(maxTransferBytes, sum);
+        if (clamped >= lastReported) {
+            lastReported = clamped;
+            onProgress(clamped, file.size);
+        }
+    };
+
+    let nextIndex = 0;
+    let firstError: unknown = null;
+    const workerCount = Math.min(CHUNK_UPLOAD_CONCURRENCY, Math.max(1, session.chunkCount));
+    const uploadSingleChunk = async (index: number) => {
         const start = index * session.chunkSize;
         const end = Math.min(file.size, start + session.chunkSize);
         const blob = file.slice(start, end);
-        // raw 二进制直传，与后端按裸 body 逐片落盘对齐。
-        await http.put<{ index: number }>(`/resources/uploads/${encodeURIComponent(session.uploadId)}/chunks/${index}`, blob, {
-            ...scopedUploadConfig(meta),
-            timeout: uploadTimeoutMs(blob.size),
-            headers: { ...scopedUploadConfig(meta).headers, "Content-Type": "application/octet-stream" },
-            signal: meta?.signal,
-            onUploadProgress: onProgress ? ({ loaded }) => onProgress(start + Math.min(loaded, blob.size), file.size) : undefined,
-        });
-        onProgress?.(Math.min(end, file.size), file.size);
-    }
-    // 合并时后端要把整份文件写入存储（对象存储为同步上传），超时按整份大小计算。
+        for (let attempt = 0; attempt < CHUNK_PUT_RETRIES; attempt++) {
+            try {
+                // raw 二进制直传，与后端按裸 body 并发落盘 + 原子 rename 对齐。
+                await http.put<{ index: number }>(`/resources/uploads/${encodeURIComponent(session.uploadId)}/chunks/${index}`, blob, {
+                    ...scopedUploadConfig(meta),
+                    timeout: uploadTimeoutMs(blob.size),
+                    headers: { ...scopedUploadConfig(meta).headers, "Content-Type": "application/octet-stream" },
+                    signal: meta?.signal,
+                    onUploadProgress: onProgress
+                        ? ({ loaded }) => {
+                              chunkLoaded[index] = Math.min(blob.size, Math.max(0, loaded));
+                              reportProgress();
+                          }
+                        : undefined,
+                });
+                chunkLoaded[index] = blob.size;
+                reportProgress();
+                return;
+            } catch (err) {
+                if (meta?.signal?.aborted || (meta?.expectedUserId && meta.expectedUserId !== getActiveUserScope())) throw err;
+                if (attempt === CHUNK_PUT_RETRIES - 1 || !isRetryableChunkError(err)) throw err;
+                chunkLoaded[index] = 0;
+            }
+        }
+    };
+
+    const workers = Array.from({ length: workerCount }, async () => {
+        while (firstError === null) {
+            const index = nextIndex++;
+            if (index >= session.chunkCount) return;
+            try {
+                await uploadSingleChunk(index);
+            } catch (err) {
+                if (firstError === null) firstError = err;
+                return;
+            }
+        }
+    });
+    await Promise.all(workers);
+    if (firstError !== null) throw firstError;
+
+    // 合并阶段：后端已优先本地落盘并异步补传对象存储，响应毫秒级返回。
     const complete = await http.post<{ resource: RemoteResource }>(`/resources/uploads/${encodeURIComponent(session.uploadId)}/complete`, undefined, { ...scopedUploadConfig(meta), timeout: uploadTimeoutMs(file.size) });
+    onProgress?.(file.size, file.size);
     return complete.resource;
 }
 

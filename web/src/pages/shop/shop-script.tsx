@@ -1,29 +1,36 @@
 import { App } from "antd";
-import { AnimatePresence, LayoutGroup, motion, useReducedMotion } from "motion/react";
-import { ArrowUpRight, Check, ChevronDown, Clapperboard, FileText, Plus, RefreshCw } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
-import { useLocation, useNavigate } from "react-router";
-import { useUserStore } from "@/stores/use-user-store";
+import { motion, useReducedMotion } from "motion/react";
+import { Plus } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-import { useEcommerceVideo } from "@/pages/ecommerce/video/use-ecommerce-video";
-import { useViralPlan } from "@/pages/ecommerce/video/use-viral-plan";
-import { EcommerceVideoResults } from "@/pages/ecommerce/video/video-results";
+import { AntTooltip as Tooltip } from "@/components/ui/base/tooltip/ant-tooltip";
 import "@/pages/ecommerce/composer.css";
 import "@/pages/ecommerce/output-gallery.css";
 import "@/pages/ecommerce/video/ecommerce-video.css";
+import { useEcommerceVideo } from "@/pages/ecommerce/video/use-ecommerce-video";
+import { useViralPlan } from "@/pages/ecommerce/video/use-viral-plan";
 import "@/pages/ecommerce/video/viral-plan.css";
-import { ScriptPop } from "./script/script-spec";
-import { ScriptDrafts, useScriptDrafts } from "./script/script-drafts";
+import type { VideoReplicationProject } from "@/services/api/video-replication";
+import { useUserStore } from "@/stores/use-user-store";
+import { VideoHistorySidebar } from "./components/video-history-sidebar";
+import { resolveWorkStatus } from "./components/video-work-helpers";
+import { SCRIPT_FORMATS, scriptFormat, type ScriptFormat, type ScriptFormatId } from "./script-formats";
+import { DRAMA_COMMERCE_FORMAT } from "./script/drama-styles";
+import { useScriptDrafts } from "./script/script-drafts";
 import { ScriptProgress } from "./script/script-progress";
-import { ResizablePanes } from "./resizable-panes";
-import { SCRIPT_FORMAT_GROUPS, SCRIPT_FORMATS, scriptFormat, type ScriptFormat, type ScriptFormatId } from "./script-formats";
-import { ScriptComposer } from "./script/script-composer";
-import { applyStudioChoicePrompt, StudioTemplateGallery, useStudioCatalog } from "./script/script-studio-catalog";
-import { DRAMA_COMMERCE_FORMAT, dramaExamples, dramaStyle } from "./script/drama-styles";
-import { SCRIPT_FORMAT_COVERS } from "./shop-covers";
+import { applyRichStudioChoicePrompt, buildRichSceneFormatPrompt, useStudioCatalog } from "./script/script-studio-catalog";
 import "./script/script.css";
+import { VideoCreationComposer, type CreationMode } from "./script/video-creation-composer";
+import { VideoTemplateSection } from "./script/video-template-section";
+import { VideoWorkDetailModal } from "./script/video-work-detail-modal";
+import { VideoWorksSection } from "./script/video-works-section";
+import "./shop-workbench.css";
 
 const FORMAT_KEY = "meiye.shop.script.format";
+const MODE_KEY = "meiye.shop.script.creationMode";
+
+const KNOWN_SCENE_PROMPTS = SCRIPT_FORMATS.filter((item) => item.id !== "free").flatMap((item) => [buildRichSceneFormatPrompt(item), item.examples[0] || ""].filter(Boolean));
+
 function readFormat(): ScriptFormatId {
     try {
         return scriptFormat(window.localStorage.getItem(FORMAT_KEY) || "free").id;
@@ -32,22 +39,15 @@ function readFormat(): ScriptFormatId {
     }
 }
 
-function FormatTile({ format, size = 36 }: { format: ScriptFormat; size?: number }) {
-    const cover = SCRIPT_FORMAT_COVERS[format.id];
-    if (cover)
-        return (
-            <span className="ss-tile ss-tile-photo" style={{ width: size, height: size, ["--tile-ring" as string]: format.tone[0] }} aria-hidden>
-                <img src={cover} alt="" loading="lazy" decoding="async" />
-            </span>
-        );
-    return (
-        <span className="ss-tile" style={{ width: size, height: size, background: `linear-gradient(135deg, ${format.tone[0]}, ${format.tone[1]})` }} aria-hidden>
-            {format.glyph}
-        </span>
-    );
+function readCreationMode(): CreationMode {
+    try {
+        return window.localStorage.getItem(MODE_KEY) === "brain" ? "brain" : "free";
+    } catch {
+        return "free";
+    }
 }
 
-/** 剧本创作：左侧选创作功能，中间写想法 + 上传素材，「灵犀中枢」识别商品并写脚本，右侧是生成历史。 */
+/** 视频创作工作台：左侧统一作品记录栏 + 顶部常驻小云雀风格 AI 输入面板 + 下方「创作模板 | 生成作品」原地平滑动画切换。 */
 export default function ShopScript() {
     const user = useUserStore((state) => state.user?.id || "");
     return <ShopScriptWorkspace key={user} />;
@@ -59,55 +59,94 @@ function ShopScriptWorkspace() {
     const state = useEcommerceVideo({ draftNamespace: "script" });
     const p = useViralPlan(state, true);
     const [formatId, setFormatId] = useState<ScriptFormatId>(readFormat);
+    const [creationMode, setCreationMode] = useState<CreationMode>(readCreationMode);
+    const [activeSection, setActiveSection] = useState<"templates" | "works">("templates");
+    const [detailProject, setDetailProject] = useState<VideoReplicationProject | null>(null);
     const [composerKey, setComposerKey] = useState(0);
     const [switching, setSwitching] = useState(false);
-    const drafts = useScriptDrafts(state.refreshProjects);
-    const format = scriptFormat(p.options.format ?? formatId);
-    const studioCatalog = useStudioCatalog(format.id === "free");
-    const isDramaCommerce = format.id === DRAMA_COMMERCE_FORMAT;
-    const selectedDramaStyle = dramaStyle(p.options.dramaStyle);
-    const examples = isDramaCommerce ? dramaExamples(p.options.dramaStyle) : format.examples.map((text) => ({ text, style: "" }));
-    const exampleKey = `${format.id}:${p.options.dramaStyle || ""}`;
-    const [exampleGroup, setExampleGroup] = useState({ key: "", page: 0 });
-    const examplePage = exampleGroup.key === exampleKey ? exampleGroup.page : 0;
-    const examplePageCount = Math.ceil(examples.length / 3);
-    const visibleExamples = examples.slice(examplePage * 3, examplePage * 3 + 3);
 
-    // 剧本创作就是爆款策划：进入页面时把视频功能切到 viral。
+    const drafts = useScriptDrafts(state.refreshProjects);
+    const format = scriptFormat(p.options.format || formatId);
+    const studioCatalog = useStudioCatalog(true);
+    const textarea = useRef<HTMLTextAreaElement>(null);
+
     useEffect(() => {
         if (state.feature !== "viral") state.setFeature("viral");
     }, [state.feature, state.setFeature]);
-    // 还原草稿的类型，允许新会话延续上次选择。
+
     useEffect(() => {
         try {
             window.localStorage.setItem(FORMAT_KEY, format.id);
         } catch {
-            /* 不记住选择也能用 */
+            /* ignore storage quota/privacy block */
         }
         if (p.hydrating || p.running) return;
         const id = format.id === "free" ? "" : format.id;
-        if (p.options.format !== id || p.options.scene !== format.scene) p.patch({ format: id, scene: format.scene });
+        if (p.options.format !== id || p.options.scene !== format.scene) {
+            p.patch({ format: id, scene: format.scene });
+        }
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [format.id, p.hydrating, p.running, p.options.format, p.options.scene]);
 
-    const textarea = useRef<HTMLTextAreaElement>(null);
+    const handleCreationModeChange = (next: CreationMode) => {
+        setCreationMode(next);
+        try {
+            window.localStorage.setItem(MODE_KEY, next);
+        } catch {
+            /* ignore */
+        }
+    };
+
     const activeDraft = p.project?.id;
     const stage = p.project?.stage;
     const directSession = p.options.mode === "direct";
     const directRunning = directSession && p.running;
     const directError = directSession ? p.project?.error || p.error : "";
     const directSubmitted = directSession && stage === "已提交视频";
+
+    // 新任务创建后平滑切到「生成作品」Tab，不跳转页面、不折叠移动输入框
+    const prevDirectRunning = useRef(false);
+    const prevTopProjectId = useRef<string | undefined>(state.projects[0]?.id);
+    useEffect(() => {
+        if (directRunning && !prevDirectRunning.current) {
+            setActiveSection("works");
+        }
+        prevDirectRunning.current = directRunning;
+    }, [directRunning]);
+
+    useEffect(() => {
+        if (directSubmitted) {
+            void state.refreshProjects();
+            setActiveSection("works");
+        }
+    }, [directSubmitted, state.refreshProjects]);
+
+    useEffect(() => {
+        const currentTopId = state.projects[0]?.id;
+        if (currentTopId && prevTopProjectId.current && currentTopId !== prevTopProjectId.current && !state.loadingProjects) {
+            setActiveSection("works");
+        }
+        prevTopProjectId.current = currentTopId;
+    }, [state.projects, state.loadingProjects]);
+
+    const syncedDetailProject = detailProject ? state.projects.find((item) => item.id === detailProject.id) || detailProject : null;
+
     const { refetch } = drafts;
     useEffect(() => {
         if (activeDraft) void refetch();
     }, [activeDraft, stage, refetch]);
+
     const busy = switching || p.busy || p.hydrating || state.linkBusy || state.video?.uploading === true || state.images.some((image) => !image.resourceId && !image.error);
+
     const saveCurrent = async () => {
-        if (p.running || !(p.project || p.options.supplement.trim() || p.options.dramaStyle || state.productName.trim() || p.images.length || p.voices.length || state.video)) return true;
+        if (p.running || !(p.project || p.options.supplement.trim() || p.options.dramaStyle || state.productName.trim() || p.images.length || p.voices.length || state.video)) {
+            return true;
+        }
         if (await p.run("draft")) return true;
-        message.error("草稿保存失败，可以重试");
+        message.error("当前创作进度保存失败，请稍后重试");
         return false;
     };
+
     const switchDraft = async (id?: string) => {
         if (busy || (id === activeDraft && id)) return false;
         setSwitching(true);
@@ -117,7 +156,8 @@ function ShopScriptWorkspace() {
                 if (!(await p.openProject(id))) return false;
             } else {
                 state.reset();
-                p.resetDraft({ format: format.id === "free" ? "" : format.id, scene: format.scene, autoMatch: format.id !== "free" });
+                setFormatId("free");
+                p.resetDraft({ format: "", scene: "电商带货", autoMatch: false });
             }
             setComposerKey((value) => value + 1);
             void refetch();
@@ -126,11 +166,25 @@ function ShopScriptWorkspace() {
             setSwitching(false);
         }
     };
-    const chooseFormat = (item: ScriptFormat) => {
-        if (item.id === format.id) return;
+
+    const chooseFormat = (item: ScriptFormat, _starterPrompt?: string) => {
         setFormatId(item.id);
+        if (item.id !== "free") handleCreationModeChange("brain");
+        const nextChoices = { ...p.options.studioChoices, template: undefined };
+        const supplement = applyRichStudioChoicePrompt(
+            p.options.supplement,
+            p.options.studioChoices,
+            nextChoices,
+            studioCatalog.data?.catalog,
+            "template",
+            KNOWN_SCENE_PROMPTS,
+            format,
+            item,
+        );
+
         p.patch({
             format: item.id === "free" ? "" : item.id,
+            studioFlow: true,
             dramaStyle: item.id === DRAMA_COMMERCE_FORMAT ? (state.video ? "reference" : "custom") : "",
             creativeBrief: undefined,
             conflictResolution: "",
@@ -139,173 +193,193 @@ function ShopScriptWorkspace() {
             contentType: "智能匹配",
             filmingMethod: "智能匹配",
             videoStyle: "不限定",
+            studioChoices: nextChoices,
+            supplement,
+        });
+        requestAnimationFrame(() => textarea.current?.focus({ preventScroll: true }));
+    };
+
+    const clearFormatToFree = () => {
+        const freeFmt = SCRIPT_FORMATS[0];
+        setFormatId("free");
+        const supplement = applyRichStudioChoicePrompt(
+            p.options.supplement,
+            p.options.studioChoices,
+            p.options.studioChoices,
+            studioCatalog.data?.catalog,
+            "template",
+            KNOWN_SCENE_PROMPTS,
+            format,
+            freeFmt,
+        );
+        p.patch({
+            format: "",
+            studioFlow: true,
+            dramaStyle: "",
+            scene: freeFmt.scene,
+            autoMatch: false,
+            supplement,
         });
     };
 
-    return (
-        <>
-            <ResizablePanes
-                storageKey="shop-script"
-                className="sp-page ss-page ss-script-page ms-scope"
-                defaults={{ left: 268, right: 340 }}
-                rightLimits={{ min: 260, max: Number.POSITIVE_INFINITY }}
-                centerMin={400}
-                left={
-                    <nav className="ss-nav" aria-label="创作功能">
-                        <LayoutGroup id="ss-nav">
-                            {SCRIPT_FORMAT_GROUPS.map((group) => (
-                                <div key={group || "top"} className="ss-nav-group">
-                                    {group ? <h3>{group}</h3> : null}
-                                    {SCRIPT_FORMATS.filter((item) => item.group === group).map((item) => (
-                                        <button key={item.id} type="button" className="ss-nav-item" aria-pressed={item.id === format.id} data-active={item.id === format.id || undefined} onClick={() => chooseFormat(item)} disabled={busy || p.running}>
-                                            {item.id === format.id ? <motion.span layoutId="ss-nav-active" className="ss-nav-active" transition={reduced ? { duration: 0 } : { type: "spring", stiffness: 480, damping: 38 }} /> : null}
-                                            <FormatTile format={item} />
-                                            <span className="ss-nav-copy">
-                                                <strong>{item.label}</strong>
-                                                <small>{item.tagline}</small>
-                                            </span>
-                                        </button>
-                                    ))}
-                                </div>
-                            ))}
-                        </LayoutGroup>
-                    </nav>
-                }
-                center={
-                    <main className="ss-center" data-drama={isDramaCommerce || undefined}>
-                        <header className="ss-center-head">
-                            <ScriptPop
-                                placement="bottom"
-                                trigger={(open, toggle) => (
-                                    <button type="button" className="ss-format-pill" data-open={open || undefined} aria-expanded={open} aria-label="切换创作类型" onClick={toggle} disabled={busy || p.running}>
-                                        <FormatTile format={format} size={32} />
-                                        <span>
-                                            <strong>{format.label}</strong>
-                                            <small>{format.tagline}</small>
-                                        </span>
-                                        <ChevronDown className="ss-caret size-4" />
-                                    </button>
-                                )}
-                            >
-                                {(close) => (
-                                    <div className="ss-format-menu">
-                                        {SCRIPT_FORMATS.map((item) => (
-                                            <button key={item.id} type="button" data-active={item.id === format.id || undefined} onClick={() => (chooseFormat(item), close())}>
-                                                <FormatTile format={item} size={26} />
-                                                <span>{item.label}</span>
-                                                {item.id === format.id ? <Check className="size-3.5" /> : null}
-                                            </button>
-                                        ))}
-                                    </div>
-                                )}
-                            </ScriptPop>
-                            <div className="ss-draft-actions">
-                                <ScriptDrafts
-                                    drafts={drafts}
-                                    current={activeDraft}
-                                    busy={busy || p.running}
-                                    onOpen={switchDraft}
-                                    onDelete={async (id) => {
-                                        await p.removeProject(id);
-                                        if (id === activeDraft) setComposerKey((value) => value + 1);
-                                    }}
-                                />
-                                <button type="button" className="ss-new" disabled={busy} onClick={() => void switchDraft()}>
-                                    <Plus className="size-3.5" /> 新建
-                                </button>
-                            </div>
-                        </header>
+    const handleEditFromWork = (project: VideoReplicationProject) => {
+        if (project.parameters.viralSource) {
+            void switchDraft(project.parameters.viralSource);
+            return;
+        }
+        if (!p.running) {
+            if (project.prompt) p.patch({ supplement: project.prompt });
+            state.restoreViralProject(project);
+            requestAnimationFrame(() => textarea.current?.focus({ preventScroll: true }));
+        }
+    };
 
-                        <div className="ss-center-body" data-studio={format.id === "free" || undefined} data-session={directRunning || directSubmitted || Boolean(directError) || undefined}>
-                            {directRunning ? (
-                                <ScriptProgress key={activeDraft || composerKey} p={p} />
-                            ) : directError ? (
-                                <p role="alert" className="ss-error">
-                                    {directError}
-                                </p>
-                            ) : directSubmitted ? (
-                                <div role="status" className="ss-run-progress">
-                                    <div className="ss-run-stage">
-                                        <Check className="size-4" />
-                                        <strong>已提交视频</strong>
-                                    </div>
-                                    <small className="ss-run-note">在视频作品查看生成进度，脚本可从灵犀中枢打开。</small>
-                                </div>
-                            ) : format.id === "free" ? (
-                                <StudioTemplateGallery catalog={studioCatalog.data?.catalog} loading={studioCatalog.isPending} failed={studioCatalog.isError}
-                                    onRetry={() => void studioCatalog.refetch()} selected={p.options.studioChoices?.template}
-                                    onSelect={(template) => {
-                                        if (p.running) return;
-                                        const previous = p.options.studioChoices;
-                                        const nextChoices = { ...previous, template: previous?.template === template ? undefined : template };
-                                        const supplement = applyStudioChoicePrompt(p.options.supplement, previous, nextChoices, studioCatalog.data?.catalog, "template");
-                                        p.patch({ studioChoices: nextChoices, supplement });
-                                        requestAnimationFrame(() => textarea.current?.focus({ preventScroll: true }));
-                                    }} />
-                            ) : (
-                                <AnimatePresence mode="wait">
-                                    <motion.div key={exampleKey} className="ss-empty" initial={reduced ? false : { opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: reduced ? 0 : 0.15 }}>
-                                        {isDramaCommerce ? (
-                                            <div className="ss-drama-heading">
-                                                <span className="ss-drama-icon" aria-hidden="true">
-                                                    <Clapperboard className="size-5" />
-                                                </span>
-                                                <div>
-                                                    <h2>{selectedDramaStyle ? `${selectedDramaStyle.label}，从一个小冲突开始` : format.headline}</h2>
-                                                    <p className="ss-drama-intro">{selectedDramaStyle ? selectedDramaStyle.description : "选一条灵感，或写下你自己的故事"}</p>
-                                                </div>
-                                            </div>
-                                        ) : (
-                                            <>
-                                                <span className="ss-empty-art" aria-hidden>
-                                                    <FileText className="size-7" />
-                                                    <i />
-                                                </span>
-                                                <h2>{format.headline}</h2>
-                                            </>
-                                        )}
-                                        <div className="ss-example-heading">
-                                            <span>从一个想法开始</span>
-                                            {examplePageCount > 1 ? (
-                                                <button type="button" className="ss-example-next" onClick={() => setExampleGroup({ key: exampleKey, page: (examplePage + 1) % examplePageCount })}>
-                                                    <RefreshCw className="size-3.5" aria-hidden="true" />
-                                                    换一组
-                                                    <span className="ss-example-page" aria-label={`第 ${examplePage + 1} 组，共 ${examplePageCount} 组`}>
-                                                        {examplePage + 1}/{examplePageCount}
-                                                    </span>
-                                                </button>
-                                            ) : null}
-                                        </div>
-                                        <div className="ss-examples" aria-label="创作灵感">
-                                            {visibleExamples.map((example) => (
-                                                <button
-                                                    key={example.text}
-                                                    type="button"
-                                                    data-input-modality={isDramaCommerce ? "keyboard" : undefined}
-                                                    onClick={() => (p.patch({ supplement: example.text, ...(isDramaCommerce ? { dramaStyle: example.style } : {}) }), textarea.current?.focus())}
-                                                >
-                                                    <span className="ss-example-copy">
-                                                        {isDramaCommerce && !selectedDramaStyle ? <strong className="ss-example-style">{dramaStyle(example.style)?.label}</strong> : null}
-                                                        <span>{example.text}</span>
-                                                    </span>
-                                                    <ArrowUpRight className="ss-example-arrow size-4" aria-hidden="true" />
-                                                </button>
-                                            ))}
-                                        </div>
-                                    </motion.div>
-                                </AnimatePresence>
-                            )}
+    const handleSelectSidebarProject = (project: VideoReplicationProject) => {
+        const status = resolveWorkStatus(project);
+        if (status === "done") {
+            setDetailProject(project);
+        } else if (status === "failed") {
+            handleEditFromWork(project);
+            setActiveSection("works");
+        } else {
+            setActiveSection("works");
+        }
+    };
+
+    // 图1：创作模板和生成作品同处一排，点击原地平滑切换，绝不跳转页面
+    const unifiedSectionTabs = (
+        <div className="swb-inline-switcher" role="tablist" aria-label="创作内容视图切换">
+            <Tooltip title="浏览行业爆款创作模板，一键注入导演级分镜与卖点结构" mouseEnterDelay={0.35}>
+                <button type="button" role="tab" aria-selected={activeSection === "templates"} className="swb-inline-switch-tab" data-active={activeSection === "templates" || undefined} onClick={() => setActiveSection("templates")}>
+                    <span>创作模板</span>
+                    {activeSection === "templates" ? <motion.span layoutId="script-section-switch-line" className="swb-inline-switch-line" transition={reduced ? { duration: 0 } : { type: "spring", stiffness: 520, damping: 36 }} /> : null}
+                </button>
+            </Tooltip>
+
+            <Tooltip title="在同一页面实时查看正在生成与已出片的视频作品，无需跳走" mouseEnterDelay={0.35}>
+                <button type="button" role="tab" aria-selected={activeSection === "works"} className="swb-inline-switch-tab" data-active={activeSection === "works" || undefined} onClick={() => setActiveSection("works")}>
+                    <span>生成作品</span>
+                    <span className="swb-btn-count">{state.projects.length}</span>
+                    {activeSection === "works" ? <motion.span layoutId="script-section-switch-line" className="swb-inline-switch-line" transition={reduced ? { duration: 0 } : { type: "spring", stiffness: 520, damping: 36 }} /> : null}
+                </button>
+            </Tooltip>
+        </div>
+    );
+
+    const sidebarState = useMemo(
+        () => ({
+            projects: state.projects,
+            loadingProjects: state.loadingProjects,
+            rename: state.rename,
+            remove: state.remove,
+        }),
+        [state.projects, state.loadingProjects, state.rename, state.remove],
+    );
+
+    const handleInspect = useCallback((proj: VideoReplicationProject) => {
+        setDetailProject(proj);
+    }, []);
+
+    return (
+        <div className="swb-workspace-shell swb-scope ms-scope">
+            {/* 图12：左侧红框位置统一展示作品记录栏 */}
+            <VideoHistorySidebar workspace="script" title="作品记录" state={sidebarState} selectedId={detailProject?.id} onSelect={handleSelectSidebarProject} onInspect={handleInspect} onLoadConfig={handleEditFromWork} />
+
+            <div className="swb-workspace-main">
+                <div className="swb-inner">
+                    <header className="swb-page-header">
+                        <div className="swb-page-title-group">
+                            <h1 className="swb-page-title">视频创作</h1>
                         </div>
 
-                        <ScriptComposer key={composerKey} state={state} p={p} format={format} textareaRef={textarea} studioCatalog={studioCatalog.data?.catalog} />
-                    </main>
-                }
-                right={
-                    <aside className="ss-history" aria-label="生成历史">
-                        <EcommerceVideoResults state={state} emptyDescription="提交生成后，可在这里查看视频进度和成片。" />
-                    </aside>
-                }
-            />
-        </>
+                        {/* 精简顶部按钮：作品记录已在左侧展示，草稿合并入新建，仅保留「+ 新建」 */}
+                        <div className="swb-header-actions">
+                            <Tooltip title="自动保存当前创作草稿，并开启一个全新的空白创作">
+                                <motion.button type="button" className="swb-btn" disabled={busy} whileHover={reduced || busy ? undefined : { y: -1 }} whileTap={reduced || busy ? undefined : { scale: 0.97 }} onClick={() => void switchDraft()}>
+                                    <Plus className="size-3.5" />
+                                    <span>新建</span>
+                                </motion.button>
+                            </Tooltip>
+                        </div>
+                    </header>
+
+                    <VideoCreationComposer
+                        key={`composer-${composerKey}`}
+                        state={state}
+                        p={p}
+                        format={format}
+                        creationMode={creationMode}
+                        onCreationModeChange={handleCreationModeChange}
+                        onClearFormat={clearFormatToFree}
+                        studioCatalog={studioCatalog.data?.catalog}
+                        textareaRef={textarea}
+                        onSubmittedVideo={() => {
+                            void state.refreshProjects();
+                            setActiveSection("works");
+                        }}
+                    />
+
+                    {directRunning ? (
+                        <div style={{ marginTop: 18 }}>
+                            <ScriptProgress key={activeDraft || composerKey} p={p} />
+                        </div>
+                    ) : directError ? (
+                        <p
+                            role="alert"
+                            style={{
+                                marginTop: 16,
+                                padding: "12px 16px",
+                                borderRadius: 12,
+                                background: "var(--swb-danger-soft)",
+                                color: "var(--swb-danger)",
+                                fontSize: 13.5,
+                            }}
+                        >
+                            {directError}
+                        </p>
+                    ) : null}
+
+                    <div className="swb-section-stage">
+                        {activeSection === "templates" ? (
+                            <motion.div key="section-templates" initial={reduced ? false : { opacity: 0.35 }} animate={{ opacity: 1 }} transition={{ duration: 0.16, ease: "easeOut" }}>
+                                <VideoTemplateSection
+                                    catalog={studioCatalog.data?.catalog}
+                                    loading={studioCatalog.isPending}
+                                    failed={studioCatalog.isError}
+                                    onRetry={() => void studioCatalog.refetch()}
+                                    activeFormatId={format.id}
+                                    selectedStudioTemplateId={p.options.studioChoices?.template}
+                                    headerLeft={unifiedSectionTabs}
+                                    onApplySceneFormat={(sceneFmt, starterPrompt) => chooseFormat(sceneFmt, starterPrompt)}
+                                    onApplyStudioTemplate={(templateId) => {
+                                        if (p.running) return;
+                                        const previous = p.options.studioChoices;
+                                        const nextChoices = {
+                                            ...previous,
+                                            template: previous?.template === templateId ? undefined : templateId,
+                                        };
+                                        const supplement = applyRichStudioChoicePrompt(p.options.supplement, previous, nextChoices, studioCatalog.data?.catalog, "template", KNOWN_SCENE_PROMPTS, format, format);
+                                        p.patch({ studioChoices: nextChoices, supplement });
+                                        requestAnimationFrame(() => textarea.current?.focus({ preventScroll: true }));
+                                    }}
+                                />
+                            </motion.div>
+                        ) : (
+                            <motion.div key="section-works" initial={reduced ? false : { opacity: 0.35 }} animate={{ opacity: 1 }} transition={{ duration: 0.16, ease: "easeOut" }}>
+                                <VideoWorksSection
+                                    state={state}
+                                    directPendingStage={directRunning ? p.project?.stage || "正在识别素材并创建视频任务…" : undefined}
+                                    headerLeft={unifiedSectionTabs}
+                                    onOpenDetail={(proj) => setDetailProject(proj)}
+                                    onEditProject={handleEditFromWork}
+                                />
+                            </motion.div>
+                        )}
+                    </div>
+                </div>
+            </div>
+
+            <VideoWorkDetailModal project={syncedDetailProject} state={state} open={Boolean(syncedDetailProject)} onClose={() => setDetailProject(null)} onEdit={handleEditFromWork} />
+        </div>
     );
 }

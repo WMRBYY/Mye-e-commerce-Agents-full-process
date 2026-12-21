@@ -26,7 +26,11 @@ func (s *Service) hydrateGenerationMedia(userID string, input *canvasGenerationI
 		// signed URLs. Send the verified image bytes for every text vision task.
 		inlineVision := input.Mode == "text" && groupIndex == 0 && len(group) > 0
 		if groupIndex == 0 && inlineVision {
-			mediaPolicy = providerMediaHydrationPolicy{imageOnly: true}
+			shrinkEdge := textModelImageMaxEdge
+			if ecommerceDirectionsVisionTask(input) {
+				shrinkEdge = ecommerceDirectionsVisionEdge
+			}
+			mediaPolicy = providerMediaHydrationPolicy{imageOnly: true, shrinkMaxEdge: shrinkEdge}
 			if input.Config.CapabilityConfig != nil && input.Config.CapabilityConfig.Text != nil {
 				limits := input.Config.CapabilityConfig.Text.References
 				if len(group) > limits.MaxImages {
@@ -51,8 +55,8 @@ func (s *Service) hydrateGenerationMedia(userID string, input *canvasGenerationI
 			if err := s.hydrateProviderMedia(userID, &group[index], mediaPolicy); err != nil {
 				return err
 			}
-			if inlineVision && ecommerceDirectionsVisionTask(input) {
-				shrinkInlineVisionMedia(&group[index], ecommerceDirectionsVisionEdge)
+			if inlineVision && !strings.HasPrefix(group[index].StorageKey, "resource:") {
+				shrinkInlineVisionMedia(&group[index], mediaPolicy.shrinkMaxEdge)
 			}
 		}
 	}
@@ -191,6 +195,12 @@ func (s *Service) hydrateProviderMedia(userID string, media *providerMedia, poli
 		if policy.maxBytes > 0 && int64(len(data)) > policy.maxBytes {
 			return errors.New("参考图片文件超过当前模型大小限制")
 		}
+		if policy.shrinkMaxEdge > 0 {
+			if smaller, smallerMIME, w, h, ok := downscaleVisionImageWithDims(data, policy.shrinkMaxEdge); ok {
+				data, mimeType = smaller, smallerMIME
+				width, height = w, h
+			}
+		}
 	}
 	media.DataURL = dataURL(mimeType, data)
 	if policy.imageOnly || policy.forceBase64 {
@@ -212,11 +222,23 @@ func resourceUsesObjectStorage(resource *model.Resource) bool {
 	return provider != "" && provider != "local"
 }
 
+func isGenericOctetStreamMIME(value string) bool {
+	lower := strings.ToLower(strings.TrimSpace(strings.Split(value, ";")[0]))
+	return lower == "" || lower == "application/octet-stream" || lower == "binary/octet-stream"
+}
+
+func detectSniffedMediaMIME(data []byte) string {
+	detected := strings.TrimSpace(strings.Split(http.DetectContentType(data), ";")[0])
+	if isGenericOctetStreamMIME(detected) && len(data) >= 12 && string(data[4:8]) == "ftyp" {
+		return "video/mp4"
+	}
+	return defaultString(detected, "application/octet-stream")
+}
+
 func normalizedMediaMimeType(declared string, data []byte) string {
 	declared = strings.TrimSpace(strings.Split(declared, ";")[0])
-	if declared != "" && declared != "application/octet-stream" {
+	if !isGenericOctetStreamMIME(declared) {
 		return declared
 	}
-	detected := strings.TrimSpace(strings.Split(http.DetectContentType(data), ";")[0])
-	return defaultString(detected, "application/octet-stream")
+	return detectSniffedMediaMIME(data)
 }

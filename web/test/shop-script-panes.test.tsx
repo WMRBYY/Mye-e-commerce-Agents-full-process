@@ -196,16 +196,13 @@ test("重复渲染和尺寸通知不会重复订阅或修改相同宽度", async
     expect(widths()).toEqual({ left: 268, right: 340 });
 });
 
-test("剧本页面启用超宽配置，窄创作栏换行且保留移动端单栏", () => {
+test("视频创作重构为左侧作品记录栏+居中大工作区布局，ResizablePanes保留其他页面的移动端单栏能力", () => {
     const page = readFileSync(new URL("../src/pages/shop/shop-script.tsx", import.meta.url), "utf8");
-    const css = readFileSync(new URL("../src/pages/shop/script/script.css", import.meta.url), "utf8");
+    const workbenchCSS = readFileSync(new URL("../src/pages/shop/shop-workbench.css", import.meta.url), "utf8");
     const panesCSS = readFileSync(new URL("../src/pages/shop/resizable-panes.css", import.meta.url), "utf8");
-    expect(page).toContain('className="sp-page ss-page ss-script-page ms-scope"');
-    expect(page).toContain("rightLimits={{ min: 260, max: Number.POSITIVE_INFINITY }}");
-    expect(page).toContain("centerMin={400}");
-    expect(css).toContain("container: script-center / inline-size");
-    expect(css).toContain("@container script-center (max-width: 520px)");
-    expect(css).toMatch(/\.ss-script-page \.ss-bar > \.ss-pop\s*\{\s*flex-basis: 100%;/);
+    expect(page).toContain("swb-workspace-shell swb-scope");
+    expect(page).not.toContain("ResizablePanes");
+    expect(workbenchCSS).toContain(".swb-workspace-shell");
     expect(panesCSS).toMatch(/@media \(max-width: 1024px\)[\s\S]*grid-template-columns: minmax\(0, 1fr\)/);
     expect(panesCSS).toMatch(/@media \(max-width: 1024px\)[\s\S]*\.rp-handle\s*\{\s*display: none/);
 });

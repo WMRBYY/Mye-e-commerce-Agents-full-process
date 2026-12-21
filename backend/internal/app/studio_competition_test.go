@@ -179,14 +179,14 @@ func TestStudioContestPipeline(t *testing.T) {
 		t.Fatal(err, reviews, write, story)
 	}
 	story, err = s.writeViralStudioStory(context.Background(), "user", "test", p, analysis, func(string, int) {})
-	if story != nil || err == nil || !strings.Contains(err.Error(), "未返回完整评分") || reviews != 7 || write != 6 {
-		t.Fatal("incomplete reviews must stop after one retry", err, reviews, write)
+	if err != nil || story == nil || story.Plot == "" || reviews != 7 || write != 6 {
+		t.Fatal("incomplete reviews must stop after one retry and rescue valid story draft", err, reviews, write, story)
 	}
 }
 func TestStudioFastConfigAndPartialIdeas(t *testing.T) {
 	cfg := studioFastConfig(ecommerceProviderConfig{})
 	b := map[string]any{}
-	input := canvasGenerationInput{Config: providerConfig{Model: "qwen3.8-omni-flash", BaseURL: qianwenPlanningTestURL}, Metadata: cfg.TextMetadata, TextOptions: canvasTextOptions{ThinkingLevel: cfg.TextThinkingLevel}}
+	input := canvasGenerationInput{Config: providerConfig{Model: "qwen3.8-omni-flash", BaseURL: "https://maas.qianwenaiapi.com/compatible-mode/v1"}, Metadata: cfg.TextMetadata, TextOptions: canvasTextOptions{ThinkingLevel: cfg.TextThinkingLevel}}
 	if !applyQianwenViralThinking(b, input, "chat-completion") || b["reasoning_effort"] != "none" {
 		t.Fatal(b)
 	}

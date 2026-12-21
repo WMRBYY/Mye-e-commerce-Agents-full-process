@@ -9,11 +9,6 @@ export type DramaCanvasLaunch = {
     kind: "agent" | "image" | "video";
     /** agent：作为画布助手首条消息自动发送；image/video：目标节点的提示词。 */
     prompt: string;
-    agentModelOverride?: string;
-    agentConversationId?: string;
-    agentDisplayText?: string;
-    agentNewConversation?: boolean;
-    reportNodeId?: string;
     /** image/video：要直接开始生成的节点。 */
     nodeId?: string;
     /** 本次上传、已转入画布的素材；image/video 模式下连到目标节点作参考。 */
@@ -33,11 +28,6 @@ export function readDramaLaunch(state: unknown): DramaCanvasLaunch | undefined {
         key: launch.key,
         kind: launch.kind,
         prompt: launch.prompt,
-        agentModelOverride: typeof launch.agentModelOverride === "string" ? launch.agentModelOverride : undefined,
-        agentConversationId: typeof launch.agentConversationId === "string" ? launch.agentConversationId : undefined,
-        agentDisplayText: typeof launch.agentDisplayText === "string" ? launch.agentDisplayText : undefined,
-        agentNewConversation: launch.agentNewConversation === true || undefined,
-        reportNodeId: typeof launch.reportNodeId === "string" ? launch.reportNodeId : undefined,
         nodeId: typeof launch.nodeId === "string" ? launch.nodeId : undefined,
         assetIds: Array.isArray(launch.assetIds) ? launch.assetIds.filter((id): id is string => typeof id === "string") : [],
     };
@@ -55,7 +45,7 @@ export type DramaGenerationSpec = {
 };
 
 /** 建一张新画布并给出跳转地址与状态；image/video 模式预置一个带模型参数的生成节点。 */
-export async function createDramaCanvas(input: { title: string; kind: DramaCanvasLaunch["kind"]; prompt: string; agentPrompt: string; agentModelOverride?: string; agentConversationId?: string; agentDisplayText?: string; agentNewConversation?: boolean; report?: { title: string; markdown: string }; spec?: DramaGenerationSpec; assetIds: string[] }) {
+export async function createDramaCanvas(input: { title: string; kind: DramaCanvasLaunch["kind"]; prompt: string; agentPrompt: string; spec?: DramaGenerationSpec; assetIds: string[] }) {
     let target: CanvasNodeData | undefined;
     if (input.kind !== "agent" && input.spec) {
         const type = input.kind === "video" ? CanvasNodeType.Video : CanvasNodeType.Image;
@@ -82,14 +72,7 @@ export async function createDramaCanvas(input: { title: string; kind: DramaCanva
         );
     }
     if (input.assetIds.length) await saveRemoteUserDataNow([]);
-    const nodes = target ? [target] : [];
-    let reportNodeId: string | undefined;
-    if (input.report) {
-        const report = createCanvasNode(CanvasNodeType.Text, { x: 0, y: 0 }, { content: input.report.markdown, textFormat: "markdown", status: "success" });
-        reportNodeId = report.id;
-        nodes.push({ ...report, title: input.report.title, width: 420, height: 360 });
-    }
-    const { id, syncError } = await createCanvasProjectWithRemoteSync(input.title, undefined, nodes.length ? { nodes, connections: [] } : undefined);
+    const { id, syncError } = await createCanvasProjectWithRemoteSync(input.title, undefined, target ? { nodes: [target], connections: [] } : undefined);
     await flushCanvasStorePersistence();
     const params = new URLSearchParams();
     if (input.kind === "agent") params.set("agent", "1");
@@ -101,11 +84,6 @@ export async function createDramaCanvas(input: { title: string; kind: DramaCanva
         key: `${id}:${Date.now()}`,
         kind: input.kind,
         prompt: input.kind === "agent" ? input.agentPrompt : input.prompt,
-        ...(input.kind === "agent" && input.agentModelOverride ? { agentModelOverride: input.agentModelOverride } : {}),
-        ...(input.agentConversationId ? { agentConversationId: input.agentConversationId } : {}),
-        ...(input.agentDisplayText ? { agentDisplayText: input.agentDisplayText } : {}),
-        ...(input.agentNewConversation ? { agentNewConversation: true } : {}),
-        ...(reportNodeId ? { reportNodeId } : {}),
         nodeId: target?.id,
         assetIds: input.assetIds,
     };

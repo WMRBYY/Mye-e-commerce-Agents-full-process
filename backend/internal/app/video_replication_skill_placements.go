@@ -57,7 +57,7 @@ func replicationPlacementRequest(videoType string) string {
 每个 segments 项额外返回 placements 数组。对该段 cuts 中每一个 cut，按以下 target 代码分别写一条（不可漏项或重复） %s。
 实物数量规则：surface 必须 count=0（举起一个印有商品图的彩盒，实物未露出，仍为0，保留盒面替换位置和结果），absent 必须 count=0。开盒后露出实物用 visible 且 count>=1，若同镜先举盒再开箱，按实物同时露出的峰值计数。
 元素格式 {"cut":1,"target":"%s","state":"visible","count":1,"at":"空间位置及接触处","clear":"需要移除的旧痕迹及影响范围","result":"原位替换后的可见状态及结束动作"}。
-cut 用本段 cuts 的编号，不跨段累计。state 取 visible（实物或主体露出）、surface（仅有对应包装、图案、镜中映像等）、absent（全镜不见）、unknown（无法确认）。count 写该镜中同时可见的指定实体最大数，不算包装印花或倒影，背景出现按1。只计指定对象，局部遮挡仍算，整镜未露出填0。at、clear、result 各不超过40字，没有写无。多件写清各自方位，出入画和被遮挡时不要把峰值当成恒定数量。不得把新品图数当成目标数。只根据关键帧与原片记录填写，不抄示例。`, strings.Join(videoReplicationTargets(videoType), ", "), videoReplicationTargets(videoType)[0])
+cut 用本段 cuts 的编号，不跨段累计。state 取 visible（实物或主体露出）、surface（仅有对应包装、图案、镜中映像等）、absent（全镜不见）、unknown（无法确认）。count 写该镜中同时可见的指定实体最大数，不算包装印花或倒影，背景出现按1。只计指定对象，局部遮挡仍算，整镜未露出填0。at、clear、result 各不超过40字，没有写无。多件写清各自方位，出入画和被遮挡时不要把峰值当成恒定数量。不得把新品图数当成目标数。非正面、背面或斜后视角下，result 只写该机位真实可见的外层/背面材质与轮廓，严禁在背面镜头写“隐约透出/露出正面或内侧花纹、Logo或五官”。clear 须写清必须彻底抹除的旧轮廓、旧比例及旧色块特征（如旧贴片、旧配色、旧配件）。只根据关键帧与原片记录填写，不抄示例。`, strings.Join(videoReplicationTargets(videoType), ", "), videoReplicationTargets(videoType)[0])
 }
 
 func replicationPlacementError(segment, cut int, target string) error {
@@ -168,9 +168,14 @@ func replicationPlacedReferences(a *VideoReplicationAnalysis, videoType string, 
 		return "", BadAuthRequest("分段已变化，请重新分析原片后再生成")
 	}
 	cuts := replicationCuts(a.Videos[0], t.sourceStartMs, t.sourceEndMs)
-	rows, err := replicationOrderedPlacements(t.index+1, cuts, videoReplicationTargets(videoType), a.Structure.Segments[t.index].Placements)
+	seg := a.Structure.Segments[t.index]
+	rows, err := replicationOrderedPlacements(t.index+1, cuts, videoReplicationTargets(videoType), seg.Placements)
 	if err != nil {
-		return "", err
+		repairSegmentPlacements(&seg, cuts, videoReplicationTargets(videoType), videoReplicationHasTarget(videoType, VideoReplicationTypeProduct))
+		rows, err = replicationOrderedPlacements(t.index+1, cuts, videoReplicationTargets(videoType), seg.Placements)
+		if err != nil {
+			return "", err
+		}
 	}
 	var b strings.Builder
 	last := 0
@@ -206,8 +211,8 @@ func replicationPlacedReferences(a *VideoReplicationAnalysis, videoType string, 
 		}
 		if keepEffect && replicationEffectEvidence.MatchString(r.Clear) {
 			b.WriteString("，仅换旧外观和旧主题图案，保留演示")
-		} else if r.Clear != "" && r.Clear != "无" {
-			b.WriteString("，清除" + r.Clear)
+		} else if cleaned := cleanPlacementClearVerb(r.Clear); cleaned != "" && cleaned != "无" {
+			b.WriteString("，清除" + cleaned)
 		}
 		b.WriteString("，完成后" + r.Result + "。")
 	}

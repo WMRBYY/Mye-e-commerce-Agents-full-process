@@ -1,6 +1,6 @@
 # Lec API Videos
 
-适用于 Lec API 的 `lec-vp-seedance-2-5-m2` 等公开视频模型。Base URL 填 `https://api.paipu-net.relay.example.invalid`；模型 ID 使用 Lec 文档中的公开 ID。
+适用于 Lec API 的 `lec-vp-seedance-2-5-m2` 等公开视频模型。Base URL 填 `https://api.paipu.net`；模型 ID 使用 Lec 文档中的公开 ID。
 
 ## 接口
 
@@ -22,4 +22,4 @@
 
 ## 官方
 
-上游来源：[Lec API 模型文档](https://api.paipu-net.relay.example.invalid/docs)。
+上游来源：[Lec API 模型文档](https://api.paipu.net/docs)。

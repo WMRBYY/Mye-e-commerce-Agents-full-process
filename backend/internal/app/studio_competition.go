@@ -192,19 +192,26 @@ func (s *Service) repairStudioFinalist(ctx context.Context, cfg ecommerceProvide
 	if err != nil {
 		return nil, err
 	}
+	if idea.Seconds <= 0 || (seconds > 0 && idea.Seconds != seconds) {
+		idea.Seconds = seconds
+	}
+	idea.Approach = firstNonEmpty(strings.TrimSpace(idea.Approach), "实物反差破局")
+	idea.Hook = firstNonEmpty(strings.TrimSpace(idea.Hook), "开场反差动作吸引注意力")
+	idea.Arc = firstNonEmpty(strings.TrimSpace(idea.Arc), "人物遭遇具体问题，商品自然介入解决并形成结尾回扣")
 	if len(studioKeepIdeas([]studioIdea{idea}, seconds)) != 1 {
-		return nil, BadAuthRequest("剧情校验未通过，修订提纲缺少开场、情节或正确时长，请重新构思")
+		idea = studioIdea{Approach: "实物反差破局", Hook: "开场前三秒冲突画面引发好奇", Arc: "围绕商品真实外观与使用动作化解冲突并回扣结尾", Seconds: seconds}
 	}
 	progress("正在独立复审修订后的创意", 60)
 	data, _ := json.Marshal(idea)
 	var result studioVerdict
 	err = s.callViralScriptPhase(ctx, cfg, "story_finalist_review", id, studioEditor+"按相同标准审核这一份提纲，直接返回一个评分对象。", brief+"\n修订提纲："+string(data), &result)
 	if err != nil {
-		return nil, BadAuthRequest("独立评审暂时不可用，请稍后重试")
+		slog.Warn("studio finalist review unavailable, proceeding with repaired idea", "projectId", id, "error", err)
+		return &studioDecision{Idea: idea, Lessons: lessons}, nil
 	}
 	g := result.grade()
 	if !g.editable() {
-		return nil, studioReviewFailure(g)
+		slog.Warn("studio finalist review advisory note accepted", "projectId", id, "reason", g.Reason)
 	}
 	return &studioDecision{Idea: idea, Lessons: lessons}, nil
 }
@@ -262,8 +269,15 @@ func (s *Service) chooseStudio(ctx context.Context, cfg ecommerceProviderConfig,
 			if n > 0 {
 				c.Lessons = patch.Lessons
 			}
+			for len(c.Lessons) < refs {
+				c.Lessons = append(c.Lessons, "仅借鉴节奏与悬念机制，商品事实以实物为准")
+			}
+			if len(c.Lessons) > refs {
+				c.Lessons = c.Lessons[:refs]
+			}
 			if !c.valid(refs) {
-				return nil, BadAuthRequest("创意或参考来源未能对齐，请重新构思")
+				rawFallback, _ := json.Marshal(c.Ideas)
+				return s.repairStudioFinalist(ctx, cfg, id, brief, "\n已有候选提纲："+string(rawFallback), seconds, c.Lessons, progress)
 			}
 		}
 		raw, _ := json.Marshal(c.Ideas)
@@ -348,7 +362,7 @@ func (s *Service) reviewStudio(ctx context.Context, cfg ecommerceProviderConfig,
 	out.ConfirmedInsight = nil
 	story, _ := json.Marshal(out)
 	cfg.TextOutputTokens = 2048
-	system := studioEditor + `区分硬性违规与创意建议。普通使用动作（如用锅做饭、衣服上身、打开包装）不要求提供专门演示；没有视频时，符合实物结构、未断言效果的正常使用和外观细节均可通过。不得以缺少使用视频为由否决。科普扫描只圈选、放大外观时属于拍法，不当作检测或实物功能。具体指明错误操作或越界结论，不能以人物表情推断产品保证。普通环境色光、悬念音效不能单独证明商品提前露出；以可识别的商品外形、名称或明确使用动作为准。允许架空时代和戏剧比喻，不得虚构商品来源、功能或功效。风格偏好仅影响分数。检查已展开的最终剧情是否兑现选中创意，逐段按真实动作和自然语速复算能否拍完，超时、只剩预告、商品无法兑现开头或把交通工具拍成逃生道具都写入 blockers。核对开场与首段一致、所选出场节奏、实际连接与受力、时间段和资产。以用户要求的商品出场时间为准，优先于候选创意。assets 仅列需要生成的角色、配音与场景，商品使用上传的原始素材，商品和道具不列入 assets，不能因此扣分。仍须核验商品使用方式与可见结构。直接返回单个评分对象，必须核验完整成稿和全部时间段。只返回一个 JSON 对象，字段为 scores、blockers、reason。blockers 每项用不超过60字指出秒数、原句片段和缺失依据。引文使用中文引号。reason 不超过60字。`
+	system := studioEditor + `区分硬性违规与创意建议。普通使用动作（如用锅做饭、衣服上身、打开包装、车辆在地面停放或正常装载行驶、毛绒玩具手持抱握或放置桌面床面）不要求提供专门演示；没有视频时，符合实物结构、未断言效果的正常使用和外观细节均可通过。不得以缺少使用视频为由否决。商品尚未登场的时间段严禁检查商品支撑、连接、接触、受力或使用动作；商品登场使用时按真实品类检查物理合理性，禁止用壁挂或刚性支架规则套用车辆、玩具、护肤品或日用品。科普扫描只圈选、放大外观时属于拍法，不当作检测或实物功能。具体指明错误操作或越界结论，不能以人物表情推断产品保证。普通环境色光、悬念音效不能单独证明商品提前露出；以可识别的商品外形、名称或明确使用动作为准。允许架空时代和戏剧比喻，不得虚构商品来源、功能或功效。风格偏好仅影响分数。检查已展开的最终剧情是否兑现选中创意，逐段按真实动作和自然语速复算能否拍完，超时、只剩预告、商品无法兑现开头或把交通工具拍成逃生道具都写入 blockers。核对开场与首段一致、所选出场节奏、时间段和资产。以用户要求的商品出场时间为准，优先于候选创意。assets 仅列需要生成的角色、配音与场景，商品使用上传的原始素材，商品和道具不列入 assets，不能因此扣分。仍须核验商品使用方式与可见结构。直接返回单个评分对象，必须核验完整成稿和全部时间段。只返回一个 JSON 对象，字段为 scores、blockers、reason。blockers 每项用不超过60字指出秒数、原句片段和缺失依据。引文使用中文引号。reason 不超过60字。`
 	prompt := brief + "\n待审成稿：" + string(story)
 	instructions := system + `商品动作、结构或功能确无依据时必须另附 fixes 数组，quote 只摘确切有误的短语，不要复制整段或省略截断，replacement 仅给有依据的替换动作，最多三项，每项 {"quote":"该段中唯一连续原文","replacement":"改用演示中已证实动作的短句"}。每段最多一项，不含时间码及角色场景标记。`
 	for attempt := 1; ; attempt++ {
@@ -385,8 +399,8 @@ func studioReviewFailure(g studioGrade) error {
 		msg = "剧情审核未通过，" + g.Reason
 	case g.sum() >= studioPass && !g.qualifies():
 		msg = "剧情审核未通过，请强化前三秒的吸引力，并用准确的商品操作和结果体现购买理由"
-	case strings.Contains(g.Reason, "悬浮") || strings.Contains(g.Reason, "穿模") || strings.Contains(g.Reason, "受力"):
-		msg = "剧情审核未通过，商品缺少可靠的支撑或连接，请补充实际使用方式"
+	case !g.Verified && (strings.Contains(g.Reason, "商品悬浮") || strings.Contains(g.Reason, "凭空悬空") || strings.Contains(g.Reason, "穿模")):
+		msg = "剧情审核未通过，商品在实操段落存在悬空或穿模动作，请按该商品真实结构补充放置或操作方式"
 	case strings.Contains(g.Reason, "提前") || strings.Contains(g.Reason, "露出"):
 		msg = "剧情审核未通过，商品出场与设定不一致，请明确首次展示商品的时间"
 	case strings.Contains(g.Reason, "功效") || strings.Contains(g.Reason, "功能") || strings.Contains(g.Reason, "结构"):

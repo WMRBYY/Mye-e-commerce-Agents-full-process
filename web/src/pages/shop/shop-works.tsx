@@ -1,8 +1,10 @@
 import { useInfiniteQuery, useQueryClient, type InfiniteData } from "@tanstack/react-query";
 import { App, Button } from "antd";
 import { AnimatePresence, LayoutGroup, motion, useReducedMotion } from "motion/react";
-import { Check, CheckSquare, Download, Filter, LoaderCircle, Play, Star, Trash2, X } from "lucide-react";
+import { Check, CheckSquare, Download, Filter, LoaderCircle, Megaphone, Play, Star, Trash2, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useNavigate } from "react-router";
+import { openMarketingPublish } from "@/lib/marketing-navigation";
 import { VideoPreviewDialog } from "@/components/video-preview-dialog";
 import { PassiveVideoPoster } from "@/components/passive-video-poster";
 import { AppModal } from "@/components/ui/product/app-modal/app-modal";
@@ -54,6 +56,7 @@ function toWork(asset: Asset, byResource: Map<string, ShopItem>): Work | null {
 
 /** 作品：参考站「资产」版式——按天分组的方格，图片 / 视频切换、按功能筛选、仅看收藏、批量操作。点图片进对照台，点视频直接播放。 */
 export default function ShopWorks() {
+    const navigate = useNavigate();
     const { message } = App.useApp();
     const queryClient = useQueryClient();
     const reduced = useReducedMotion();
@@ -117,6 +120,7 @@ export default function ShopWorks() {
     const total = query.data?.pages[0]?.total ?? 0;
     const filtering = label !== "all" || favOnly;
     const allShownPicked = shown.length > 0 && shown.every((work) => picked.includes(work.id));
+    const pickedVideos = useMemo(() => works.filter((w) => picked.includes(w.id) && w.kind === "video" && w.resourceId), [works, picked]);
     const busy = preparing || deleting;
 
     const assertCurrentUser = (controller: AbortController) => {
@@ -386,6 +390,41 @@ export default function ShopWorks() {
                                                 ) : null}
                                                 <span className="sw2-overlay">
                                                     <em>{work.label}</em>
+                                                    {work.kind === "video" && work.resourceId && !selecting ? (
+                                                        <span
+                                                            role="button"
+                                                            tabIndex={0}
+                                                            aria-label="多平台发布"
+                                                            title="进入营销工作台多平台发布"
+                                                            style={{
+                                                                marginLeft: "auto",
+                                                                display: "inline-flex",
+                                                                alignItems: "center",
+                                                                gap: 4,
+                                                                padding: "2px 8px",
+                                                                borderRadius: 6,
+                                                                fontSize: 11.5,
+                                                                fontWeight: 600,
+                                                                background: "rgba(197, 247, 106, 0.92)",
+                                                                color: "#101114",
+                                                                cursor: "pointer",
+                                                            }}
+                                                            onKeyDown={(event) => {
+                                                                if (event.key === "Enter" || event.key === " ") {
+                                                                    event.preventDefault();
+                                                                    event.stopPropagation();
+                                                                    openMarketingPublish(navigate, [`res:${work.resourceId}`]);
+                                                                }
+                                                            }}
+                                                            onClick={(event) => {
+                                                                event.stopPropagation();
+                                                                openMarketingPublish(navigate, [`res:${work.resourceId}`]);
+                                                            }}
+                                                        >
+                                                            <Megaphone className="size-3" />
+                                                            多平台发布
+                                                        </span>
+                                                    ) : null}
                                                 </span>
                                                 {work.resourceId && !selecting ? (
                                                     <span
@@ -452,6 +491,16 @@ export default function ShopWorks() {
                         <Button disabled={busy || !picked.length} onClick={downloadPicked} icon={<Download className="size-3.5" />}>
                             下载
                         </Button>
+                        <AntTooltip title={!pickedVideos.length ? "勾选至少 1 个视频作品后可批量加入多平台发布计划" : undefined}>
+                            <Button
+                                type="primary"
+                                disabled={busy || !pickedVideos.length}
+                                icon={<Megaphone className="size-3.5" />}
+                                onClick={() => openMarketingPublish(navigate, pickedVideos.map((w) => `res:${w.resourceId}`))}
+                            >
+                                多平台发布{pickedVideos.length ? ` (${pickedVideos.length})` : ""}
+                            </Button>
+                        </AntTooltip>
                         <AntTooltip title={!picked.length ? "先选择要删除的作品" : undefined}>
                             <Button danger disabled={busy || !picked.length} onClick={() => void prepareDeletion(false)} icon={<Trash2 className="size-3.5" />}>
                                 删除所选
@@ -506,7 +555,27 @@ export default function ShopWorks() {
             </AppModal>
 
             <AnimatePresence>{board ? <ShopBoard key="board" scope={scope} state={state} items={boardItems} initialKey={board} onClose={() => setBoard(null)} onUseImage={putImage} /> : null}</AnimatePresence>
-            <VideoPreviewDialog open={Boolean(video)} src={video?.url || ""} onClose={() => setVideo(null)} />
+            <VideoPreviewDialog
+                open={Boolean(video)}
+                src={video?.url || ""}
+                extraAction={
+                    video?.resourceId ? (
+                        <Button
+                            size="small"
+                            type="primary"
+                            icon={<Megaphone className="size-3.5" />}
+                            onClick={() => {
+                                const resId = video.resourceId;
+                                setVideo(null);
+                                openMarketingPublish(navigate, [`res:${resId}`]);
+                            }}
+                        >
+                            多平台发布
+                        </Button>
+                    ) : null
+                }
+                onClose={() => setVideo(null)}
+            />
         </div>
     );
 }

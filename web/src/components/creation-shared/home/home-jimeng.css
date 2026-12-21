@@ -77,20 +77,38 @@ html.dark :is(.creation-home, .home-popover, .home-skill-preview) {
 }
 .home-hero h1 {
     margin: 0;
-    color: var(--user-ink);
+    color: color-mix(in srgb, var(--user-ink) 88%, transparent);
     font-family: "HarmonyOS Sans SC", "MiSans", "PingFang SC", "Source Han Sans SC", "Noto Sans SC", "Microsoft YaHei UI", system-ui, sans-serif;
-    font-size: clamp(26px, 1.25vw + 12px, 36px);
-    font-weight: 600;
-    letter-spacing: 0.02em;
-    line-height: 1.3;
+    font-size: clamp(26px, 1.3vw + 13px, 34px);
+    font-weight: 500;
+    letter-spacing: 0.04em;
+    line-height: 1.32;
     font-feature-settings: "palt" 1;
     text-rendering: optimizeLegibility;
     -webkit-font-smoothing: antialiased;
     animation: home-rise 0.7s var(--home-ease) both;
 }
 .home-hero h1 em {
-    color: var(--home-accent);
+    background: linear-gradient(105deg, #157cf5 0%, #4da1ff 42%, #157cf5 70%, #0d62cc 100%);
+    background-size: 220% 100%;
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
     font-style: normal;
+    font-weight: 600;
+    animation: home-hero-shimmer 7.5s ease-in-out infinite;
+}
+html.dark .home-hero h1 em {
+    background-image: linear-gradient(105deg, #6db6ff 0%, #d8ecff 38%, #5ca8ff 68%, #95caff 100%);
+}
+@keyframes home-hero-shimmer {
+    0%,
+    100% {
+        background-position: 0% 50%;
+    }
+    50% {
+        background-position: 100% 50%;
+    }
 }
 .home-hero-name {
     display: inline-block;
@@ -157,18 +175,26 @@ html.dark :is(.creation-home, .home-popover, .home-skill-preview) {
     }
 }
 
-/* ---------- 生成 / 画布 切换：选中项为浅色胶囊（白天白底带投影、夜间浅灰底），文字用 logo 色 ---------- */
+/* ---------- 生成 / 画布 切换：毛玻璃轨道 + 流光胶囊（白天蓝字白底、夜间白字蓝光玻璃），杜绝白字白底 ---------- */
 .home-surface-switch {
     position: relative;
     display: grid;
     grid-template-columns: 1fr 1fr;
-    width: 300px;
-    height: 40px;
+    width: 228px;
+    height: 38px;
     margin: 0 auto 24px;
     padding: 3px;
+    border: 1px solid var(--home-line);
     border-radius: 999px;
     background: var(--home-track);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
     animation: home-rise 0.7s 0.08s var(--home-ease) both;
+}
+html.dark .home-surface-switch {
+    border-color: rgba(255, 255, 255, 0.08);
+    background: rgba(255, 255, 255, 0.045);
+    box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.42);
 }
 .home-surface-switch button {
     position: relative;
@@ -177,8 +203,9 @@ html.dark :is(.creation-home, .home-popover, .home-skill-preview) {
     border-radius: 999px;
     background: transparent;
     color: var(--home-muted);
-    font-size: 14px;
-    font-weight: 600;
+    font-size: 13px;
+    font-weight: 500;
+    letter-spacing: 0.05em;
     cursor: pointer;
     transition: color 0.25s var(--home-ease);
 }
@@ -187,16 +214,60 @@ html.dark :is(.creation-home, .home-popover, .home-skill-preview) {
 }
 .home-surface-switch button.is-active {
     color: var(--home-accent);
+    font-weight: 600;
+}
+html.dark .home-surface-switch button.is-active {
+    color: #ffffff;
+    text-shadow: 0 0 14px rgba(122, 184, 255, 0.42);
 }
 .home-surface-pill {
     position: absolute;
     inset: 0;
     z-index: -1;
+    overflow: hidden;
     border-radius: inherit;
-    background: var(--home-switch-bg);
+    background: linear-gradient(180deg, #ffffff 0%, #f5f9ff 100%);
     box-shadow:
-        0 1px 2px rgba(0, 0, 0, 0.12),
-        0 6px 16px -8px rgba(0, 0, 0, 0.35);
+        inset 0 1px 0 rgba(255, 255, 255, 0.95),
+        inset 0 0 0 1px rgba(21, 124, 245, 0.16),
+        0 4px 14px -6px rgba(21, 124, 245, 0.32);
+}
+html.dark .home-surface-pill {
+    background: linear-gradient(135deg, rgba(255, 255, 255, 0.14) 0%, rgba(96, 165, 250, 0.22) 52%, rgba(255, 255, 255, 0.08) 100%);
+    box-shadow:
+        inset 0 1px 0 rgba(255, 255, 255, 0.26),
+        inset 0 0 0 1px rgba(130, 184, 255, 0.34),
+        0 6px 20px -6px rgba(21, 124, 245, 0.48);
+}
+.home-surface-pill-sheen {
+    position: absolute;
+    inset: -40% auto -40% -65%;
+    width: 55%;
+    transform: skewX(-22deg);
+    background: linear-gradient(90deg, transparent, rgba(21, 124, 245, 0.14), transparent);
+    animation: home-pill-sheen 4.6s var(--home-ease) infinite;
+    pointer-events: none;
+}
+html.dark .home-surface-pill-sheen {
+    background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.34), transparent);
+}
+@keyframes home-pill-sheen {
+    0%,
+    58% {
+        transform: translateX(0) skewX(-22deg);
+        opacity: 0;
+    }
+    68% {
+        opacity: 1;
+    }
+    92% {
+        transform: translateX(360%) skewX(-22deg);
+        opacity: 0;
+    }
+    100% {
+        transform: translateX(360%) skewX(-22deg);
+        opacity: 0;
+    }
 }
 .home-surface-label {
     position: relative;
@@ -204,6 +275,112 @@ html.dark :is(.creation-home, .home-popover, .home-skill-preview) {
 .home-surface-switch button:focus-visible {
     outline: 2px solid var(--home-accent);
     outline-offset: 2px;
+}
+
+/* ---------- 滚动后的悬浮快速输入条（毛玻璃胶囊 + 光环） ---------- */
+.creation-home .creation-floating-prompt {
+    position: absolute;
+    z-index: 40;
+    top: 16px;
+    left: 50%;
+    display: flex;
+    width: min(680px, calc(100% - 48px));
+    min-height: 54px;
+    align-items: center;
+    gap: 12px;
+    border: 1px solid var(--home-line-strong);
+    border-radius: 999px;
+    padding: 6px 8px 6px 10px;
+    background: color-mix(in srgb, var(--user-surface) 78%, transparent);
+    backdrop-filter: blur(24px) saturate(160%);
+    -webkit-backdrop-filter: blur(24px) saturate(160%);
+    color: var(--user-ink);
+    box-shadow:
+        inset 0 1px 0 rgba(255, 255, 255, 0.7),
+        0 18px 46px -18px rgba(15, 23, 42, 0.24);
+    transition:
+        border-color 0.3s var(--home-ease),
+        box-shadow 0.35s var(--home-ease),
+        background-color 0.3s var(--home-ease);
+}
+html.dark .creation-home .creation-floating-prompt {
+    border-color: rgba(255, 255, 255, 0.12);
+    background: rgba(18, 22, 32, 0.76);
+    box-shadow:
+        inset 0 1px 0 rgba(255, 255, 255, 0.12),
+        0 22px 54px -16px rgba(0, 0, 0, 0.75),
+        0 0 0 1px rgba(110, 168, 255, 0.14);
+}
+.creation-home .creation-floating-prompt:hover,
+.creation-home .creation-floating-prompt:focus-within {
+    border-color: color-mix(in srgb, var(--home-accent) 46%, transparent);
+    box-shadow:
+        inset 0 1px 0 rgba(255, 255, 255, 0.75),
+        0 20px 48px -18px rgba(15, 23, 42, 0.26),
+        0 0 0 3px color-mix(in srgb, var(--home-accent) 12%, transparent);
+}
+html.dark .creation-home .creation-floating-prompt:hover,
+html.dark .creation-home .creation-floating-prompt:focus-within {
+    box-shadow:
+        inset 0 1px 0 rgba(255, 255, 255, 0.16),
+        0 24px 56px -16px rgba(0, 0, 0, 0.8),
+        0 0 0 1px rgba(125, 184, 255, 0.32),
+        0 0 28px -10px rgba(59, 130, 246, 0.35);
+}
+.creation-home .creation-floating-prompt-icon {
+    display: grid;
+    place-items: center;
+    width: 38px;
+    height: 38px;
+    flex: 0 0 38px;
+    border-radius: 999px;
+    background: var(--home-accent-soft);
+    color: var(--home-accent);
+}
+.creation-home .creation-floating-prompt-icon svg {
+    width: 16px;
+    height: 16px;
+}
+.creation-home .creation-floating-prompt input {
+    min-width: 0;
+    flex: 1;
+    border: 0;
+    outline: 0;
+    background: transparent;
+    color: var(--user-ink);
+    font-size: 14.5px;
+    line-height: 1.4;
+}
+.creation-home .creation-floating-prompt input::placeholder {
+    color: var(--home-muted);
+}
+.creation-home .creation-floating-prompt-expand {
+    display: grid;
+    place-items: center;
+    width: 38px;
+    height: 38px;
+    flex: 0 0 38px;
+    border: 0;
+    border-radius: 999px;
+    background: var(--home-track);
+    color: var(--user-ink);
+    cursor: pointer;
+    transition:
+        background-color 0.25s var(--home-ease),
+        color 0.25s var(--home-ease),
+        transform 0.28s var(--home-ease);
+}
+.creation-home .creation-floating-prompt-expand:hover {
+    background: var(--home-accent-soft);
+    color: var(--home-accent);
+    transform: scale(1.06);
+}
+.creation-home .creation-floating-prompt-expand:active {
+    transform: scale(0.95);
+}
+.creation-home .creation-floating-prompt-expand svg {
+    width: 16px;
+    height: 16px;
 }
 
 /* ---------- 输入框 ---------- */
@@ -994,26 +1171,28 @@ html.dark :is(.creation-home, .home-popover, .home-skill-preview) {
     left: 18px;
     display: flex;
     flex-direction: column;
-    gap: 2px;
+    gap: 3px;
     color: #fff;
 }
 .home-banner-copy small {
-    font-size: 18px;
-    font-weight: 700;
-    letter-spacing: -0.01em;
-    opacity: 0.9;
+    font-size: 11px;
+    font-weight: 500;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    opacity: 0.72;
 }
 .home-banner-copy strong {
-    font-size: 24px;
-    font-weight: 800;
-    letter-spacing: -0.02em;
-    line-height: 1.2;
+    font-size: 19px;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+    line-height: 1.3;
     text-shadow: 0 4px 24px rgba(0, 0, 0, 0.4);
 }
 .home-banner-copy span {
-    margin-top: 4px;
-    font-size: 12.5px;
-    opacity: 0.75;
+    margin-top: 2px;
+    font-size: 12px;
+    letter-spacing: 0.015em;
+    opacity: 0.78;
 }
 .home-banner-dots {
     position: absolute;
@@ -1135,14 +1314,16 @@ html.dark :is(.creation-home, .home-popover, .home-skill-preview) {
 .home-feature-copy strong {
     display: inline-flex;
     align-items: center;
-    font-size: 14px;
-    font-weight: 700;
+    font-size: 13.5px;
+    font-weight: 600;
+    letter-spacing: 0.02em;
     white-space: nowrap;
 }
 .home-feature-copy small {
     overflow: hidden;
     color: var(--home-muted);
     font-size: 12px;
+    letter-spacing: 0.01em;
     text-overflow: ellipsis;
     white-space: nowrap;
 }
@@ -1957,10 +2138,28 @@ html.dark :is(.creation-home, .home-popover, .home-skill-preview) {
     .home-gallery-search {
         width: 100%;
     }
+    .creation-home .creation-floating-prompt {
+        top: 10px;
+        width: calc(100% - 24px);
+        min-height: 48px;
+        gap: 8px;
+        padding: 5px 6px 5px 8px;
+    }
+    .creation-home .creation-floating-prompt-icon,
+    .creation-home .creation-floating-prompt-expand {
+        width: 34px;
+        height: 34px;
+        flex-basis: 34px;
+    }
+    .creation-home .creation-floating-prompt input {
+        font-size: 13.5px;
+    }
 }
 @media (prefers-reduced-motion: reduce) {
     .home-hero h1,
+    .home-hero h1 em,
     .home-surface-switch,
+    .home-surface-pill-sheen,
     .home-canvas-wire,
     .home-canvas-port,
     .home-subject-art .is-front,

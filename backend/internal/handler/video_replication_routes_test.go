@@ -46,3 +46,35 @@ func TestVideoReplicationTemplateRouteRemoved(t *testing.T) {
 	}
 	t.Fatal("video replication project creation route is missing")
 }
+
+func TestGolden3sAndStructuredStoryRoutesRegistered(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	router := gin.New()
+	svc := &service.Service{}
+	RegisterCanvasAPI(router.Group("/api"), svc)
+
+	registered := map[string]bool{}
+	for _, r := range router.Routes() {
+		registered[r.Method+" "+r.Path] = true
+	}
+
+	required := []string{
+		"POST /api/video-replication/projects/:id/viral-openings/generate",
+		"POST /api/video-replication/projects/:id/viral-openings/custom",
+		"POST /api/video-replication/projects/:id/viral-openings/select",
+		"GET /api/video-replication/projects/:id/viral-openings/history",
+		"POST /api/video-replication/projects/:id/viral-openings/:openingId/rewrite",
+		"PUT /api/video-replication/projects/:id/viral-openings/:openingId",
+		"POST /api/video-replication/projects/:id/viral-stories/generate",
+		"POST /api/video-replication/projects/:id/viral-stories/optimize",
+		"POST /api/video-replication/projects/:id/viral-stories/review",
+		"POST /api/video-replication/projects/:id/viral-stories/repair",
+		"POST /api/video-replication/projects/:id/viral-stories/:storyId/confirm",
+		"PUT /api/video-replication/projects/:id/viral-stories/:storyId",
+	}
+	for _, want := range required {
+		if !registered[want] {
+			t.Fatalf("expected Golden-3s / Story route %q to be registered", want)
+		}
+	}
+}

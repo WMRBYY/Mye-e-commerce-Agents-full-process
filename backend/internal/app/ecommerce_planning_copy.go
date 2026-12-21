@@ -24,9 +24,37 @@ func ecommercePlanImageAllowsText(draft EcommerceDraft, imageType string) bool {
 }
 
 func (s *Service) validateEcommerceWorkbenchText(ctx context.Context, userID string, input canvasGenerationInput, result map[string]any) error {
+	stage := stringValue(input.Metadata["stage"])
+	if stage == ecommercePackageRecognitionStage {
+		var draft EcommerceDraft
+		raw, _ := json.Marshal(input.Metadata["ecommerceDraft"])
+		_ = json.Unmarshal(raw, &draft)
+		normalizeEcommerceRecognitionResult(draft, result)
+	}
 	err := s.validateEcommerceWorkbenchResult(userID, input, result)
+	if err != nil && stage == ecommercePackageRecognitionStage {
+		if recovered, recErr := s.retryEcommerceRecognition(ctx, userID, input, err); recErr == nil {
+			result["text"] = recovered["text"]
+			if reasoning := stringValue(recovered["reasoning"]); reasoning != "" {
+				result["reasoning"] = reasoning
+			}
+			err = nil
+		} else {
+			slog.Warn("ecommerce recognition retry failed", "model", input.Config.Model, "error", recErr)
+		}
+	}
+	if err != nil && stage == "planning" && strings.Contains(err.Error(), "参考方案缺少借鉴图片分析摘要") {
+		var plan model.EcommercePlan
+		if parseErr := ecommerceParseJSON(stringValue(result["text"]), &plan); parseErr == nil {
+			plan.ReferenceSummary = firstNonEmpty(synthesizeReferenceSummaryFromPlan(plan.Images), "参考图整体延续原屏版式层级、色彩关系与图文留白")
+			if raw, mErr := json.Marshal(plan); mErr == nil {
+				result["text"] = string(raw)
+				err = s.validateEcommerceWorkbenchResult(userID, input, result)
+			}
+		}
+	}
 	var invalidPlan *AppError
-	freePlanInvalid := err != nil && intValue(input.Metadata["ecommerceFreeDetailQualityVersion"]) == 2 && stringValue(input.Metadata["stage"]) == "planning" && errors.As(err, &invalidPlan) && invalidPlan.Status == 400
+	freePlanInvalid := err != nil && intValue(input.Metadata["ecommerceFreeDetailQualityVersion"]) == 2 && stage == "planning" && errors.As(err, &invalidPlan) && invalidPlan.Status == 400
 	if errors.Is(err, errFreeDetailQuality) || freePlanInvalid {
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -39,7 +67,7 @@ func (s *Service) validateEcommerceWorkbenchText(ctx context.Context, userID str
 	if errors.Is(err, errReferenceCopyPlan) {
 		return s.repairReferenceCopyPlan(ctx, userID, input, result, err)
 	}
-	if err == nil && stringValue(input.Metadata["stage"]) == ecommercePackageRecognitionStage {
+	if err == nil && stage == ecommercePackageRecognitionStage {
 		if enabled, _ := input.Metadata["ecommerceReferenceTextLayers"].(bool); enabled {
 			return s.enrichReferenceText(ctx, userID, result)
 		}

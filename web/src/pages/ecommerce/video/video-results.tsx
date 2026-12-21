@@ -9,6 +9,7 @@ import { useTranslation } from "react-i18next";
 import { VideoPreviewDialog } from "@/components/video-preview-dialog";
 import { VideoPlayer } from "@/components/video-player";
 import { AppModal } from "@/components/ui/product/app-modal";
+import { VideoPromptMentionText } from "@/components/video-prompt-mention-text";
 import { currentLocale, translate } from "@/i18n";
 import { resourceFileUrl } from "@/services/api/resources";
 import { downloadVideoReplicationComparison, type VideoReplicationProject } from "@/services/api/video-replication";
@@ -37,13 +38,12 @@ type CardStatus = Exclude<Filter, "all"> | "waiting" | "stopped";
 
 function statusOf(project: VideoReplicationProject): CardStatus {
     const output = previewOutput(project);
-    const blocked = output && (output.status === "quality_failed" || replacementVerdict(project, output));
-    if (isVideoGenerationStopped(project)) return isActiveProject(project) ? "running" : output && !blocked ? "done" : "stopped";
-    // 后台已标记失败：直接报错，不再显示生成中等待（即使上一版成片还在，也先告诉用户这次失败了）。
+    const corrupt = output?.quality?.checks?.some((check) => check.name === "视频文件有效性" && check.status === "fail");
+    if (isVideoGenerationStopped(project)) return isActiveProject(project) ? "running" : output?.resourceId && !corrupt ? "done" : "stopped";
+    if (isActiveProject(project)) return "running";
+    if (output?.resourceId && !corrupt) return "done";
     if (project.status === "failed") return "failed";
     if (project.status === "analyzed" && project.paused && project.execution && !project.execution.approved) return "waiting";
-    if (isActiveProject(project)) return "running";
-    if (output) return blocked ? "failed" : "done";
     if (project.error) return "failed";
     // 一键生成被暂停（自动续接下一段失败、预算不足等）：后台已经给出原因，按失败展示。
     if (project.parameters.auto && project.paused && project.pauseReason) return "failed";
@@ -91,6 +91,7 @@ const SEGMENT_FAILURE_REASONS: Record<string, string> = {
     tail_frame: "无法读取上一段尾帧，请重试本段。",
     credits: "可用积分不足，请检查余额后重试。",
     temporary: "模型服务暂时不可用，请稍后重试本段。",
+    upstream_result_missing: "上游已完成生成但地址回传异常，点击重试可直接取回本段并继续生成。",
     unknown: "模型未能完成本段生成，暂无更具体的原因。可以检查提示词后重试。",
 };
 
@@ -331,7 +332,9 @@ function ResultCard({ project, state, gallery = false }: { project: VideoReplica
                 <span className="ecv-result-kind">{kindLabel(project)}</span>
                 {project.spentCredits > 0 ? <span className="ecv-result-cost">{t("ecommerceVideo.results.cost", { credits: project.spentCredits.toLocaleString(currentLocale(), { maximumFractionDigits: 3 }) })}</span> : null}
                 {isReplacement(project) && project.updatedAt ? (
-                    <time dateTime={project.updatedAt} title={`创建于 ${timeLabel(project.createdAt)}`}>{timeLabel(project.updatedAt)} 更新</time>
+                    <time dateTime={project.updatedAt} title={`创建于 ${timeLabel(project.createdAt)}`}>
+                        {timeLabel(project.updatedAt)} 更新
+                    </time>
                 ) : (
                     <time dateTime={project.createdAt}>{timeLabel(project.createdAt)}</time>
                 )}
@@ -401,13 +404,17 @@ function ResultCard({ project, state, gallery = false }: { project: VideoReplica
                                 {project.stage && project.stage !== VIDEO_SUBMITTING_STAGE ? ` · ${project.stage}` : ""}
                             </span>
                             <Button size="small" type="primary" icon={<Play size={12} />} onClick={() => void state.regenerate(project)}>
-                                {project.paused && project.execution && !project.execution.approved ? "查看方案与费用" : t("ecommerceVideo.results.start")}
+                                {t("ecommerceVideo.results.start")}
                             </Button>
                         </div>
                     ) : null}
                 </div>
             ) : null}
-            {preview ? <span className="ecv-preview-note" role="status">已生成 · 正在核对替换效果</span> : null}
+            {preview ? (
+                <span className="ecv-preview-note" role="status">
+                    已生成 · 正在核对替换效果
+                </span>
+            ) : null}
             {segmentNumbers.length > 0 && recovery ? (
                 <div className="ecv-segment-picker">
                     <span role="status">
@@ -457,15 +464,26 @@ function ResultCard({ project, state, gallery = false }: { project: VideoReplica
             {output?.quality?.creative && (
                 <details className="ecv-creative-review" open={output.quality.creative.status !== "passed"}>
                     <summary>{output.quality.creative.status === "passed" ? "成片内容检查完成" : output.quality.creative.status === "deviated" ? "成片有待核对的片段" : "成片内容尚未核实"}</summary>
-                    <p>{output.quality.creative.detail}</p>
+                    <p>
+                        <VideoPromptMentionText text={output.quality.creative.detail} project={project} />
+                    </p>
                     {(output.quality.creative.issues || []).map((issue, index) => (
                         <div key={index}>
                             <strong>
                                 {issue.start}–{issue.end} 秒 · {issue.dimension === "sound" ? "声音" : issue.dimension === "product" ? "商品" : issue.dimension === "story" ? "剧情" : "画面"}
                             </strong>
-                            <p>策划：{issue.expected}</p>
-                            <p>成片：{issue.observed}</p>
-                            <p>建议：{issue.suggestion}</p>
+                            <p>
+                                策划：
+                                <VideoPromptMentionText text={issue.expected} project={project} />
+                            </p>
+                            <p>
+                                成片：
+                                <VideoPromptMentionText text={issue.observed} project={project} />
+                            </p>
+                            <p>
+                                建议：
+                                <VideoPromptMentionText text={issue.suggestion} project={project} />
+                            </p>
                         </div>
                     ))}
                 </details>
@@ -680,11 +698,7 @@ export function EcommerceVideoResults({ state, pending, emptyDescription, galler
             <header className="ecv-results-head">
                 <h2>
                     {title}
-                    {replicationHistory ? (
-                        counts.all > 0 && !state.loadingProjects ? <small>共 {counts.all} 条</small> : null
-                    ) : (
-                        <small>{t("ecommerceVideo.results.completedCount", { count: counts.done })}</small>
-                    )}
+                    {replicationHistory ? counts.all > 0 && !state.loadingProjects ? <small>共 {counts.all} 条</small> : null : <small>{t("ecommerceVideo.results.completedCount", { count: counts.done })}</small>}
                 </h2>
                 <nav className="ecv-filter" aria-label={t("ecommerceVideo.results.filterLabel")}>
                     {tabs.map((tab) => (

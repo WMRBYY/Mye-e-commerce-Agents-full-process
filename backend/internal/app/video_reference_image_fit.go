@@ -3,6 +3,7 @@ package app
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"image"
 	"image/color"
@@ -12,6 +13,7 @@ import (
 	_ "image/png"
 	"io"
 	"math"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -237,6 +239,97 @@ func transcodeVideoReferencePreview(path string) (string, bool) {
 	return preview, true
 }
 
+func isResourceUploadInProgress(err error) bool {
+	var appErr *AppError
+	return errors.As(err, &appErr) && appErr.Status == http.StatusConflict && appErr.Retryable
+}
+
+func (s *Service) waitForDerivedResource(userID string, uploadKey *string) (*model.Resource, error) {
+	waitMax := s.derivedResourceWaitMax
+	if waitMax <= 0 {
+		waitMax = 30 * time.Second
+	}
+	pollEvery := s.derivedResourcePollEvery
+	if pollEvery <= 0 {
+		pollEvery = 150 * time.Millisecond
+	}
+	deadline := time.Now().Add(waitMax)
+	for {
+		existing, err := s.resourceForUploadKey(userID, uploadKey)
+		if err != nil {
+			return nil, err
+		}
+		if existing == nil || existing.Status != model.ResourceStatusPending {
+			return existing, nil
+		}
+		remaining := time.Until(deadline)
+		if remaining <= 0 {
+			return nil, resourceUploadInProgress()
+		}
+		sleep := pollEvery
+		if remaining < sleep {
+			sleep = remaining
+		}
+		time.Sleep(sleep)
+	}
+}
+
+func (s *Service) storeDerivedResourceIdempotent(userID string, uploadKey *string, fileName, mimeType string, width, height int, data []byte) (*model.Resource, error) {
+	const maxAttempts = 3
+	for attempt := 0; attempt < maxAttempts; attempt++ {
+		existing, err := s.resourceForUploadKey(userID, uploadKey)
+		if err != nil {
+			return nil, err
+		}
+		if existing != nil {
+			if existing.Status == model.ResourceStatusReady {
+				return existing, nil
+			}
+			if existing.Status == model.ResourceStatusPending {
+				waited, waitErr := s.waitForDerivedResource(userID, uploadKey)
+				if waitErr != nil {
+					return nil, waitErr
+				}
+				if waited != nil && waited.Status == model.ResourceStatusReady {
+					return waited, nil
+				}
+				existing = waited
+			}
+			if existing != nil && existing.Status == model.ResourceStatusFailed {
+				retried, retryErr := s.retryStoredResource(userID, existing, "image", mimeType, int64(len(data)), bytes.NewReader(data))
+				if retryErr == nil {
+					return retried, nil
+				}
+				if isResourceUploadInProgress(retryErr) {
+					continue
+				}
+				return nil, retryErr
+			}
+		}
+		stored, _, storeErr := s.storeResource(
+			userID,
+			"image",
+			fileName,
+			mimeType,
+			int64(len(data)),
+			width,
+			height,
+			0,
+			bytes.NewReader(data),
+			uploadKey,
+			false,
+		)
+		if storeErr == nil {
+			return stored, nil
+		}
+		if isResourceUploadInProgress(storeErr) {
+			continue
+		}
+		return nil, storeErr
+	}
+	return nil, resourceUploadInProgress()
+}
+
 func (s *Service) ensureVideoReferenceImageResource(userID string, resource *model.Resource) (*model.Resource, error) {
 	if s == nil || s.repo == nil || userID == "" || resource == nil {
 		return resource, nil
@@ -253,63 +346,76 @@ func (s *Service) ensureVideoReferenceImageResource(userID string, resource *mod
 		return cached, nil
 	}
 
-	stream, err := s.openResourceRange(resource.UserID, resource, "")
-	if err != nil {
-		return nil, err
-	}
-	defer stream.Body.Close()
-
-	dir, err := os.MkdirTemp("", "yingce-video-ref-fit-")
-	if err != nil {
-		return nil, err
-	}
-	defer os.RemoveAll(dir)
-
-	inputPath := filepath.Join(dir, "input"+videoReplicationExt(resource.MimeType))
-	file, err := os.Create(inputPath)
-	if err != nil {
-		return nil, err
-	}
-	written, copyErr := io.Copy(file, io.LimitReader(stream.Body, videoReferenceImageMaxInput+1))
-	closeErr := file.Close()
-	if copyErr != nil {
-		return nil, copyErr
-	}
-	if closeErr != nil {
-		return nil, closeErr
-	}
-	if written > videoReferenceImageMaxInput {
-		return nil, BadAuthRequest(fmt.Sprintf("参考图片超过 %d MB", videoReferenceImageMaxInput>>20))
-	}
-
-	fittedBytes, outW, outH, changed, err := normalizeVideoReferenceImageFile(inputPath, resource.MimeType, written)
-	if err != nil {
-		return nil, err
-	}
-	if !changed {
-		if outW > 0 && outH > 0 && (resource.Width <= 0 || resource.Height <= 0) {
-			copyRes := *resource
-			copyRes.Width, copyRes.Height = outW, outH
-			return &copyRes, nil
+	flightKey := "video-ref-fit:" + userID + ":" + *uploadKey
+	val, err, _ := s.derivedResourceFlight.Do(flightKey, func() (any, error) {
+		if existing, lookupErr := s.resourceForUploadKey(userID, uploadKey); lookupErr != nil {
+			return nil, lookupErr
+		} else if existing != nil {
+			if existing.Status == model.ResourceStatusReady {
+				return existing, nil
+			}
+			if existing.Status == model.ResourceStatusPending {
+				waited, waitErr := s.waitForDerivedResource(userID, uploadKey)
+				if waitErr != nil {
+					return nil, waitErr
+				}
+				if waited != nil && waited.Status == model.ResourceStatusReady {
+					return waited, nil
+				}
+			}
 		}
-		return resource, nil
-	}
 
-	fitted, _, err := s.storeResource(
-		userID,
-		"image",
-		"video-reference-fit.jpg",
-		"image/jpeg",
-		int64(len(fittedBytes)),
-		outW,
-		outH,
-		0,
-		bytes.NewReader(fittedBytes),
-		uploadKey,
-		false,
-	)
+		stream, err := s.openResourceRange(resource.UserID, resource, "")
+		if err != nil {
+			return nil, err
+		}
+		defer stream.Body.Close()
+
+		dir, err := os.MkdirTemp("", "yingce-video-ref-fit-")
+		if err != nil {
+			return nil, err
+		}
+		defer os.RemoveAll(dir)
+
+		inputPath := filepath.Join(dir, "input"+videoReplicationExt(resource.MimeType))
+		file, err := os.Create(inputPath)
+		if err != nil {
+			return nil, err
+		}
+		written, copyErr := io.Copy(file, io.LimitReader(stream.Body, videoReferenceImageMaxInput+1))
+		closeErr := file.Close()
+		if copyErr != nil {
+			return nil, copyErr
+		}
+		if closeErr != nil {
+			return nil, closeErr
+		}
+		if written > videoReferenceImageMaxInput {
+			return nil, BadAuthRequest(fmt.Sprintf("参考图片超过 %d MB", videoReferenceImageMaxInput>>20))
+		}
+
+		fittedBytes, outW, outH, changed, err := normalizeVideoReferenceImageFile(inputPath, resource.MimeType, written)
+		if err != nil {
+			return nil, err
+		}
+		if !changed {
+			if outW > 0 && outH > 0 && (resource.Width <= 0 || resource.Height <= 0) {
+				copyRes := *resource
+				copyRes.Width, copyRes.Height = outW, outH
+				return &copyRes, nil
+			}
+			return resource, nil
+		}
+
+		return s.storeDerivedResourceIdempotent(userID, uploadKey, "video-reference-fit.jpg", "image/jpeg", outW, outH, fittedBytes)
+	})
 	if err != nil {
 		return nil, err
 	}
-	return fitted, nil
+	res, _ := val.(*model.Resource)
+	if res == nil {
+		return nil, nil
+	}
+	cp := *res
+	return &cp, nil
 }

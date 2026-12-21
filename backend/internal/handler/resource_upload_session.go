@@ -22,7 +22,7 @@ import (
 // 整体文件仍遵守资源单文件上限；收片前在数据库预留日额度和存储容量。
 // 分片路由需要粘性路由，内存会话失效后重传；配额预留跨实例共享并按时间到期。
 const (
-	chunkUploadChunkSize  = 8 << 20
+	chunkUploadChunkSize  = 4 << 20
 	chunkUploadSlackBytes = 64 << 10 // MaxBytesReader 允许的超片余量
 	chunkUploadTTL        = 90 * time.Minute
 	// 模版成片可达 2GB，慢速上行网络需要更长的会话有效期。
@@ -34,6 +34,7 @@ const (
 type chunkedUploadSession struct {
 	Purpose        string
 	mu             sync.Mutex
+	inFlight       int
 	closed         bool
 	release        func() error
 	ID             string
@@ -104,6 +105,10 @@ func removeExpiredChunkSessions() {
 	defer chunkUploadSessions.Unlock()
 	for id, sess := range chunkUploadSessions.m {
 		if now.Sub(sess.CreatedAt) > sess.ttl() && sess.mu.TryLock() {
+			if sess.inFlight > 0 {
+				sess.mu.Unlock()
+				continue
+			}
 			sess.closed = true
 			if sess.release != nil {
 				if err := sess.release(); err != nil {
@@ -240,23 +245,34 @@ func RegisterChunkedUploadRoutes(r *gin.RouterGroup, svc *service.Service) {
 		}
 		index, err := strconv.Atoi(c.Param("index"))
 		session.mu.Lock()
-		defer session.mu.Unlock()
 		if session.closed || time.Since(session.CreatedAt) >= session.ttl() {
+			session.mu.Unlock()
 			fail(c, http.StatusNotFound, fmt.Errorf("上传会话不存在或已过期，请重新导入"))
 			return
 		}
 		if err != nil || index < 0 || index >= session.ChunkCount {
+			session.mu.Unlock()
 			fail(c, http.StatusBadRequest, fmt.Errorf("非法的分片序号"))
 			return
 		}
 		expected := session.chunkSizeAt(index)
 		if expected <= 0 {
+			session.mu.Unlock()
 			fail(c, http.StatusBadRequest, fmt.Errorf("非法的分片序号"))
 			return
 		}
+		session.inFlight++
+		session.mu.Unlock()
+		defer func() {
+			session.mu.Lock()
+			session.inFlight--
+			session.mu.Unlock()
+		}()
 		// 单片限长（期望长度 + 少量余量），超长直接中断，避免内存/磁盘被恶意占用。
+		// 写入独立临时文件再原子 rename，允许前端多片并发上传而不互锁或互相覆盖。
 		body := http.MaxBytesReader(c.Writer, c.Request.Body, expected+chunkUploadSlackBytes)
-		dst, err := os.OpenFile(session.chunkPath(index), os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+		tmpPath := filepath.Join(session.Dir, fmt.Sprintf("chunk-%d-%s.part", index, newUploadSessionID()))
+		dst, err := os.OpenFile(tmpPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
 		if err != nil {
 			failService(c, err)
 			return
@@ -266,13 +282,18 @@ func RegisterChunkedUploadRoutes(r *gin.RouterGroup, svc *service.Service) {
 		var probe [1]byte
 		extra, readErr := body.Read(probe[:])
 		if copyErr != nil || closeErr != nil {
-			_ = os.Remove(session.chunkPath(index))
+			_ = os.Remove(tmpPath)
 			fail(c, http.StatusBadRequest, fmt.Errorf("分片 %d 上传不完整，请重试", index))
 			return
 		}
 		if readErr != io.EOF || extra > 0 {
-			_ = os.Remove(session.chunkPath(index))
+			_ = os.Remove(tmpPath)
 			fail(c, http.StatusBadRequest, fmt.Errorf("分片 %d 超过大小限制", index))
+			return
+		}
+		if renameErr := os.Rename(tmpPath, session.chunkPath(index)); renameErr != nil {
+			_ = os.Remove(tmpPath)
+			failService(c, renameErr)
 			return
 		}
 		_ = written
@@ -295,6 +316,10 @@ func RegisterChunkedUploadRoutes(r *gin.RouterGroup, svc *service.Service) {
 		defer session.mu.Unlock()
 		if session.closed || time.Since(session.CreatedAt) >= session.ttl() {
 			fail(c, http.StatusNotFound, fmt.Errorf("上传会话不存在或已过期，请重新导入"))
+			return
+		}
+		if session.inFlight > 0 {
+			fail(c, http.StatusConflict, fmt.Errorf("仍有分片正在上传，请稍候完成"))
 			return
 		}
 		if !session.hasAllChunks() {

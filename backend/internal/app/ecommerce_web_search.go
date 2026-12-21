@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"strings"
@@ -86,6 +87,39 @@ var ecommerceBlockedResearchHosts = []string{
 	"wenku.baidu.com",
 	"docin.com",
 	"book118.com",
+}
+
+func isNoisyDesignSummary(title, summary string) bool {
+	text := strings.TrimSpace(title + "\n" + summary)
+	if text == "" {
+		return true
+	}
+	// Huaban/ZCOOL board listing pages often return repeated pin-author labels
+	// ("《武*莹》水杯详情页" x10) or placeholder filenames ("未标题-1") with zero layout insight.
+	if strings.Count(summary, "《") >= 3 && strings.Count(summary, "》") >= 3 {
+		return true
+	}
+	if strings.Count(summary, "未标题-") >= 2 || strings.Count(summary, "@") >= 3 {
+		return true
+	}
+	lines := strings.Split(summary, "\n")
+	if len(lines) >= 6 {
+		seen := map[string]int{}
+		maxDup := 0
+		for _, ln := range lines {
+			k := strings.TrimSpace(ln)
+			if utf8.RuneCountInString(k) >= 4 {
+				seen[k]++
+				if seen[k] > maxDup {
+					maxDup = seen[k]
+				}
+			}
+		}
+		if maxDup >= 3 {
+			return true
+		}
+	}
+	return false
 }
 
 func ecommerceBlockedResearchHost(host string) bool {
@@ -262,7 +296,7 @@ func searchEcommerceDetailBenchmarks(ctx context.Context, draft EcommerceDraft) 
 	rawQueries := []string{
 		strings.Join(strings.Fields(topGroup+" "+keyword+" 爆款 详情页 结构 每屏 卖点 文案"), " "),
 		strings.Join(strings.Fields(primary+" "+keyword+" 同款 热门 功能 痛点 种草 文案"), " "),
-		strings.Join(strings.Fields(secondaryGroup+" "+keyword+" 高转化 详情页 首屏 买家秀 排版"), " "),
+		strings.Join(strings.Fields(secondaryGroup+" "+keyword+" 高转化 详情页 痛点 卖点 视觉 买家秀 排版"), " "),
 	}
 	queries := make([]string, 0, len(rawQueries))
 	seenQ := map[string]bool{}
@@ -283,9 +317,9 @@ func searchEcommerceDetailBenchmarks(ctx context.Context, draft EcommerceDraft) 
 	if detail {
 		term := defaultString(category, defaultString(keyword, "商品"))
 		for _, site := range []struct{ host, query string }{
-			{"huaban.com", "site:huaban.com " + term + " 详情页 排版 版式"},
-			{"zcool.com.cn", "site:www.zcool.com.cn/work " + term + " 详情页"},
-			{"behance.net", "site:behance.net " + term + " product page art direction typography"},
+			{"huaban.com", "site:huaban.com/pins " + term + " 详情页 设计"},
+			{"zcool.com.cn", "site:www.zcool.com.cn/work " + term + " 详情页 视觉 排版"},
+			{"behance.net", "site:behance.net " + term + " ecommerce detail page art direction"},
 			{"dribbble.com", "site:dribbble.com " + term + " product page design"},
 		} {
 			designHosts = append(designHosts, site.host)
@@ -333,6 +367,9 @@ func searchEcommerceDetailBenchmarks(ctx context.Context, draft EcommerceDraft) 
 				if len(hosts) > 0 {
 					path := strings.ToLower(strings.Trim(link.Path, "/"))
 					if (host != hosts[i] && !strings.HasSuffix(host, "."+hosts[i])) || path == "" || strings.HasPrefix(path, "search") || strings.HasPrefix(item.Title, "图片搜索") {
+						continue
+					}
+					if isNoisyDesignSummary(item.Title, item.Summary) {
 						continue
 					}
 				} else if ecommerceDesignSite(host, designHosts) {
@@ -417,6 +454,7 @@ func searchEcommerceDetailBenchmarks(ctx context.Context, draft EcommerceDraft) 
 			}
 		}
 	}
+	slog.Info("ecommerce web search completed", "keyword", keyword, "category", category, "status", research.Status, "sources", len(research.Sources), "designStatus", research.DesignStatus, "designSources", len(research.DesignSources))
 	return research
 }
 

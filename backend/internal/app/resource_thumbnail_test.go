@@ -289,3 +289,51 @@ func assertResourceThumbnailImage(t *testing.T, body io.ReadCloser, originalByte
 	}
 	t.Logf("thumbnail %dx%d: %d bytes from %d original bytes", dimensions.Width, dimensions.Height, len(data), originalBytes)
 }
+
+func TestTransparentPNGThumbnailDeliverySyncsMimeType(t *testing.T) {
+	svc, _, _ := newResourceDeletionTestService(t)
+	original := thumbnailTestPNG(t, 900, 700)
+	resource, err := svc.UploadResourceFile("user-1", "transparent-product.png", int64(len(original)), "image", 900, 700, 0, bytes.NewReader(original))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resource.ThumbnailStatus != "" || resource.ThumbnailMimeType != "" {
+		t.Fatalf("expected empty initial thumbnail state, got status=%q mime=%q", resource.ThumbnailStatus, resource.ThumbnailMimeType)
+	}
+	delivery, err := svc.prepareResourceDelivery(resource.UserID, resource, ResourceAccessOptions{Variant: assets.VariantThumbnail}, "")
+	if err != nil {
+		t.Fatalf("prepareResourceDelivery failed on transparent PNG: %v", err)
+	}
+	defer delivery.Stream.Body.Close()
+	if delivery.Access.ActualVariant != assets.VariantThumbnail {
+		t.Fatalf("expected thumbnail variant, got %q", delivery.Access.ActualVariant)
+	}
+	if delivery.Stream.Resource.MimeType != "image/png" {
+		t.Fatalf("expected image/png transparent thumbnail, got %q", delivery.Stream.Resource.MimeType)
+	}
+	stored, err := svc.repo.Resource(resource.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stored.ThumbnailStatus != model.ThumbnailStatusReady || stored.ThumbnailMimeType != "image/png" {
+		t.Fatalf("expected persisted ready image/png thumbnail, got status=%q mime=%q", stored.ThumbnailStatus, stored.ThumbnailMimeType)
+	}
+	// Repeat openResourceThumbnail with a stale struct carrying empty ThumbnailMimeType.
+	stale := *stored
+	stale.ThumbnailMimeType = ""
+	stream2, err := svc.openResourceThumbnail(&stale, false)
+	if err != nil {
+		t.Fatalf("openResourceThumbnail with stale mime failed: %v", err)
+	}
+	defer stream2.Body.Close()
+	if stream2.Resource.MimeType != "image/png" {
+		t.Fatalf("expected image/png on stale refresh, got %q", stream2.Resource.MimeType)
+	}
+	after, err := svc.repo.Resource(resource.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.ThumbnailStatus != model.ThumbnailStatusReady || after.ThumbnailMimeType != "image/png" {
+		t.Fatalf("expected thumbnail status to stay ready, got status=%q mime=%q", after.ThumbnailStatus, after.ThumbnailMimeType)
+	}
+}

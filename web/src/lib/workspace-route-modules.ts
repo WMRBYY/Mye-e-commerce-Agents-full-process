@@ -9,6 +9,7 @@ export const workspaceRoutePages = {
     canvasProject: preloadableLazy(() => import("@/pages/canvas/project")),
     ecommerce: preloadableLazy(() => import("@/pages/ecommerce")),
     shop: preloadableLazy(() => import("@/pages/shop")),
+    shopCanvas: preloadableLazy(() => import("@/pages/shop/shop-canvas-home")),
     imageWorkbench: preloadableLazy(() => import("@/pages/workbench/image-workbench-route")),
     videoWorkbench: preloadableLazy(() => import("@/pages/workbench/video-workbench-page")),
     skills: preloadableLazy(() => import("@/pages/skills")),
@@ -16,6 +17,7 @@ export const workspaceRoutePages = {
     plugins: preloadableLazy(() => import("@/pages/plugins")),
     eagleLibrary: preloadableLazy(() => import("@/pages/plugins/eagle")),
     tasks: preloadableLazy(() => import("@/pages/tasks")),
+    marketing: preloadableLazy(() => import("@/pages/marketing")),
     settings: preloadableLazy(() => import("@/pages/settings")),
     referral: preloadableLazy(() => import("@/pages/referral")),
 };
@@ -34,6 +36,7 @@ const workspaceRouteSlugs: Record<string, keyof typeof workspaceRoutePages> = {
     settings: "settings",
     referral: "referral",
     ecommerce: "ecommerce",
+    marketing: "marketing",
 };
 
 function warm(key: keyof typeof workspaceRoutePages) {
@@ -65,8 +68,11 @@ export function preloadWorkspaceRoute(pathnameOrSlug: string): boolean {
         return true;
     }
     if (slug === "shop") {
-        // 电商画布由路由单独加载；其余电商页先下载外壳再下载子页面，两段并行取，切换时不再多等一轮。
-        if (segments[1] === "canvas") return true;
+        // 电商画布列表预取 shopCanvas，具体画布项目由 /shop/canvas/:id 单独加载。
+        if (segments[1] === "canvas") {
+            if (segments.length === 2) warm("shopCanvas");
+            return true;
+        }
         warm("shop");
         preloadShopPage(`/${segments.join("/")}`);
         return true;

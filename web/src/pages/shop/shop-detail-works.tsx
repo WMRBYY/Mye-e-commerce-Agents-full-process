@@ -40,6 +40,7 @@ import { useCommerceDisplayConfig } from "@/pages/ecommerce/admin-models";
 import { generationErrorMessage } from "@/lib/generation-error";
 import { findDetailPlanImage, regenerateDetailImage } from "./detail-regenerate";
 import { DetailPreviewImage, DetailResultContent } from "./detail-preview-image";
+import { createSharedCard3DTiltHandlers } from "./use-card-3d-tilt";
 
 const TERMINAL = new Set(["succeeded", "failed", "cancelled"]);
 const DETAIL_THINKING_STEPS = COMMERCE_THINKING_STEPS.map((step, index) => (index === 2 ? { label: "整理版式", detail: "根据参考素材安排商品、文案和留白" } : step));
@@ -112,6 +113,7 @@ export function ShopDetailWorks({
 }) {
     const { message, modal } = App.useApp();
     const reduced = useReducedMotion();
+    const cardTilt = useMemo(() => createSharedCard3DTiltHandlers(6), []);
     const baseConfig = useEffectiveConfig();
     const config = useCommerceDisplayConfig(baseConfig);
     const [workbench, setWorkbench] = useState<{ images: DetailWorkbenchImage[]; initialKey: string } | null>(null);
@@ -570,7 +572,7 @@ export function ShopDetailWorks({
                             </div>
                             <div className="sdw-grid sp-grid-layout" data-cols={layout.cols} data-size={layout.size} style={gridStyle(layout)}>
                                 {Array.from({ length: Math.max(1, Math.min(30, run.count)) }, (_, offset) => (
-                                    <motion.div key={offset} className="sdw-card" data-status="running" initial={reduced ? false : { opacity: 0, scale: 0.96 }} animate={{ opacity: 1, scale: 1 }} transition={{ delay: Math.min(offset, 12) * 0.04 }}>
+                                    <motion.div key={offset} className="sdw-card" data-status="running" {...cardTilt} initial={reduced ? false : { opacity: 0, scale: 0.96 }} animate={{ opacity: 1, scale: 1 }} transition={{ delay: Math.min(offset, 12) * 0.04 }}>
                                         <ShopCreating compact tone="wait" label={`第 ${offset + 1} 屏`} phrases={["读取商品", "等待分析", "排队构思"]} />
                                     </motion.div>
                                 ))}
@@ -668,13 +670,13 @@ export function ShopDetailWorks({
                                         {group.images.map((image, index) => (
                                             <motion.div
                                                 key={image.key}
-                                                layout={!reduced}
                                                 className="sdw-card"
                                                 data-status={image.status}
-                                                initial={reduced ? false : { opacity: 0, y: 8, scale: 0.97 }}
+                                                {...cardTilt}
+                                                initial={reduced ? false : { opacity: 0, y: 6, scale: 0.98 }}
                                                 animate={{ opacity: 1, y: 0, scale: 1 }}
-                                                exit={{ opacity: 0, scale: 0.9 }}
-                                                transition={{ delay: Math.min(index, 12) * 0.025, duration: 0.3, ease: [0.22, 1, 0.36, 1] }}
+                                                exit={{ opacity: 0, scale: 0.94 }}
+                                                transition={{ delay: Math.min(index, 6) * 0.015, duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
                                             >
                                                 {image.status === "done" ? (
                                                     <DetailResultContent>
@@ -727,7 +729,7 @@ export function ShopDetailWorks({
                                             const serverWaiting = executionStillRunning(group.project) ? projectDraft(group.project).count - group.images.length : 0;
                                             const waiting = Math.max(0, Math.min(30, thinking ? thinking.count - group.images.length : serverWaiting));
                                             return Array.from({ length: waiting }, (_, offset) => (
-                                                <motion.div key={`wait-${offset}`} className="sdw-card" data-status="running" initial={reduced ? false : { opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
+                                                <motion.div key={`wait-${offset}`} className="sdw-card" data-status="running" {...cardTilt} initial={reduced ? false : { opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
                                                     <ShopCreating compact tone="wait" label={`第 ${group.images.length + offset + 1} 屏`} phrases={["等待分析", "排队构思"]} />
                                                 </motion.div>
                                             ));

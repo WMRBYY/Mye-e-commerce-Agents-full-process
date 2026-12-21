@@ -29,33 +29,34 @@
     z-index: -1;
     inset: 0;
     overflow: hidden;
+    contain: strict;
 }
 .ecv-gen-surface i {
     position: absolute;
     width: 90%;
     aspect-ratio: 1;
     border-radius: 50%;
-    filter: blur(38px);
     opacity: 0.55;
+    will-change: transform;
     transition: background 800ms ease;
 }
 .ecv-gen-surface i:nth-child(1) {
     top: -30%;
     left: -30%;
-    background: radial-gradient(circle, color-mix(in srgb, var(--ecv-gen-accent) 70%, transparent), transparent 65%);
+    background: radial-gradient(circle, color-mix(in srgb, var(--ecv-gen-accent) 62%, transparent) 0%, color-mix(in srgb, var(--ecv-gen-accent) 26%, transparent) 45%, transparent 72%);
     animation: ecv-gen-drift-a 9s ease-in-out infinite alternate;
 }
 .ecv-gen-surface i:nth-child(2) {
     right: -35%;
     bottom: -25%;
-    background: radial-gradient(circle, color-mix(in srgb, var(--ecv-gen-accent-2) 65%, transparent), transparent 65%);
+    background: radial-gradient(circle, color-mix(in srgb, var(--ecv-gen-accent-2) 58%, transparent) 0%, color-mix(in srgb, var(--ecv-gen-accent-2) 22%, transparent) 45%, transparent 72%);
     animation: ecv-gen-drift-b 11s ease-in-out infinite alternate;
 }
 .ecv-gen-surface i:nth-child(3) {
     top: 30%;
     left: 20%;
     width: 60%;
-    background: radial-gradient(circle, rgb(255 255 255 / 10%), transparent 70%);
+    background: radial-gradient(circle, rgb(255 255 255 / 12%) 0%, rgb(255 255 255 / 4%) 45%, transparent 72%);
     animation: ecv-gen-drift-a 13s ease-in-out infinite alternate-reverse;
 }
 .ecv-gen-surface::after {
@@ -63,6 +64,7 @@
     inset: 0;
     background: linear-gradient(105deg, transparent 34%, rgb(255 255 255 / 9%) 50%, transparent 66%);
     content: "";
+    will-change: transform;
     transform: translateX(-100%);
     animation: ecv-gen-sheen 3.6s cubic-bezier(0.45, 0, 0.55, 1) infinite;
 }

@@ -185,7 +185,7 @@ func TestRedactCanvasSharePath(t *testing.T) {
 
 func TestCORSAllowsNullOriginOnlyForSameOriginFetchMetadata(t *testing.T) {
 	gin.SetMode(gin.TestMode)
-	t.Setenv("CANVAS_CORS_ORIGINS", "https://example.invalid")
+	t.Setenv("CANVAS_CORS_ORIGINS", "https://meiyeai.cn")
 	middleware, err := cors()
 	if err != nil {
 		t.Fatal(err)
@@ -198,7 +198,7 @@ func TestCORSAllowsNullOriginOnlyForSameOriginFetchMetadata(t *testing.T) {
 		want int
 	}{{"same-origin", 200}, {"cross-site", 403}, {"", 403}} {
 		req := httptest.NewRequest("POST", "/api/ecommerce/download", nil)
-		req.Host = "example.invalid"
+		req.Host = "meiyeai.cn"
 		req.Header.Set("Origin", "null")
 		if tc.site != "" {
 			req.Header.Set("Sec-Fetch-Site", tc.site)

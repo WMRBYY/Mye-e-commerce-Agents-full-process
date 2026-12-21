@@ -11,11 +11,13 @@ import (
 	"image/draw"
 	"image/png"
 	"io"
+	"log/slog"
 	"math"
 	"net/http"
 	"net/url"
 	"os"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -172,43 +174,71 @@ func (s *Service) enrichReferenceText(ctx context.Context, userID string, result
 	if err := ecommerceParseJSON(stringValue(result["text"]), &recognition); err != nil {
 		return err
 	}
+	type ocrJob struct {
+		idx    int
+		png    []byte
+		width  int
+		height int
+	}
+	var jobs []ocrJob
 	var source image.Image
 	lastID := ""
 	for i := range recognition.Outline {
 		screen := recognition.Outline[i].ReferenceScreen
 		if screen == nil || screen.TopPixel == nil || screen.BottomPixel == nil {
-			return BadAuthRequest("参考分屏缺少像素边界")
+			slog.Warn("reference OCR skipped: missing pixel boundaries", "screenIndex", i+1)
+			continue
 		}
 		if lastID != screen.SourceResourceID {
 			var err error
 			source, err = s.referenceOriginalImage(userID, screen.SourceResourceID)
 			if err != nil {
-				return err
+				slog.Warn("reference OCR skipped: source open failed", "sourceId", screen.SourceResourceID, "error", err)
+				lastID = ""
+				continue
 			}
 			lastID = screen.SourceResourceID
 		}
 		rect := image.Rect(0, *screen.TopPixel, source.Bounds().Dx(), *screen.BottomPixel)
 		if rect.Empty() || !rect.In(source.Bounds()) {
-			return BadAuthRequest("参考分屏超出原图")
+			slog.Warn("reference OCR skipped: crop out of bounds", "screenIndex", i+1)
+			continue
 		}
 		crop := image.NewRGBA(image.Rect(0, 0, rect.Dx(), rect.Dy()))
 		draw.Draw(crop, crop.Bounds(), source, rect.Min, draw.Src)
 		var encoded bytes.Buffer
 		if err := png.Encode(&encoded, crop); err != nil {
-			return err
+			slog.Warn("reference OCR skipped: encode failed", "screenIndex", i+1, "error", err)
+			continue
 		}
-		response, err := callReferenceLayout(ctx, referenceLayoutRequest{Action: "analyze", Source: encoded.Bytes()})
-		if err != nil {
-			return err
-		}
-		if response.Regions == nil {
-			return errors.New("参考文字定位结果缺失")
-		}
-		if err = validateReferenceTextRegions(response.Regions, rect.Dx(), rect.Dy()); err != nil {
-			return err
-		}
-		screen.TextLayerVersion, screen.TextRegions = 1, response.Regions
+		jobs = append(jobs, ocrJob{idx: i, png: encoded.Bytes(), width: rect.Dx(), height: rect.Dy()})
 	}
+	sem := make(chan struct{}, 3)
+	var wg sync.WaitGroup
+	for _, job := range jobs {
+		wg.Add(1)
+		go func(j ocrJob) {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			response, err := callReferenceLayout(ctx, referenceLayoutRequest{Action: "analyze", Source: j.png})
+			if err != nil {
+				slog.Warn("reference OCR degraded: layout call failed", "screenIndex", j.idx+1, "error", err)
+				return
+			}
+			if response.Regions == nil {
+				slog.Warn("reference OCR degraded: missing regions", "screenIndex", j.idx+1)
+				return
+			}
+			if err = validateReferenceTextRegions(response.Regions, j.width, j.height); err != nil {
+				slog.Warn("reference OCR degraded: invalid regions", "screenIndex", j.idx+1, "error", err)
+				return
+			}
+			screen := recognition.Outline[j.idx].ReferenceScreen
+			screen.TextLayerVersion, screen.TextRegions = 1, response.Regions
+		}(job)
+	}
+	wg.Wait()
 	data, err := json.Marshal(recognition)
 	if err == nil {
 		result["text"] = string(data)
@@ -221,8 +251,8 @@ func validateReferenceCopy(draft EcommerceDraft, page model.EcommercePlanTask, i
 		return nil
 	}
 	screen := page.ReferenceScreen
-	if screen == nil || screen.TextLayerVersion != 1 {
-		return BadAuthRequest("参考文字尚未定位，请重新分析")
+	if screen == nil || !usesReferenceTextOverlay(draft, page.Ratio, screen) {
+		return nil
 	}
 	if len(page.ReferenceCopy) != len(screen.TextRegions) {
 		return referenceCopyPlanError(fmt.Sprintf("第%d屏文字槽位不完整", index+1))
@@ -271,6 +301,9 @@ func validateReferenceCopyFit(ctx context.Context, input canvasGenerationInput, 
 		return err
 	}
 	for i, page := range plan.Images {
+		if !usesReferenceTextOverlay(draft, page.Ratio, page.ReferenceScreen) {
+			continue
+		}
 		response, err := callReferenceLayout(ctx, referenceLayoutRequest{Action: "validate", Regions: page.ReferenceScreen.TextRegions, Replacements: page.ReferenceCopy})
 		if err != nil {
 			return err

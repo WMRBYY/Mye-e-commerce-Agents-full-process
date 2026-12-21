@@ -1,9 +1,13 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useNavigate } from "react-router";
 import { App, Button, Input, Modal, Tag } from "antd";
 import { AntTooltip as Tooltip } from "@/components/ui/base/tooltip/ant-tooltip";
 import { CanvasAnchoredDropdown as Dropdown } from "./canvas-anchored-dropdown";
 import type { MenuProps } from "antd";
-import { Camera, Check, ChevronDown, ChevronRight, Ellipsis, Palette, Plus, SlidersHorizontal, Wrench } from "lucide-react";
+import { Camera, Check, ChevronDown, ChevronRight, Ellipsis, Megaphone, Palette, Plus, SlidersHorizontal, Wrench } from "lucide-react";
+
+import { openMarketingPublish } from "@/lib/marketing-navigation";
+import { resourceIdFromStorageKey, resourceStorageKeyFromUrl } from "@/services/api/resources";
 
 import { canvasDockStyle } from "@/lib/canvas/canvas-aceternity-style";
 import { avoidCanvasNodePanels, canvasNodePanelBounds, canvasOverlayBounds, canvasToolbarLayoutLevel, observeCanvasOverlayBounds, subscribeCanvasNodePanelBounds } from "@/lib/canvas/canvas-overlay-layout";
@@ -162,6 +166,7 @@ export function CanvasNodeToolbar({
     onNineGrid,
     workspaceMode = "professional",
 }: CanvasNodeToolbarProps) {
+    const navigate = useNavigate();
     const [openMenuId, setOpenMenuId] = useState<string | null>(null);
     const [containerWidth, setContainerWidth] = useState(1000);
     const [layoutLevel, setLayoutLevel] = useState(0);
@@ -398,7 +403,30 @@ export function CanvasNodeToolbar({
             onClick: () => tool.run(nodeHoverCtx),
         };
     });
-    const allTools: ToolbarTool[] = hasImage && !simpleMode ? [...registryToolbarTools, ...imageTools] : registryToolbarTools;
+    const allToolsBase: ToolbarTool[] = hasImage && !simpleMode ? [...registryToolbarTools, ...imageTools] : registryToolbarTools;
+    const canvasVideoResId = isVideo
+        ? resourceIdFromStorageKey(node.metadata?.storageKey) || resourceIdFromStorageKey(resourceStorageKeyFromUrl(node.metadata?.content))
+        : "";
+    const allTools: ToolbarTool[] =
+        isVideo && canvasVideoResId
+            ? [
+                  ...allToolsBase,
+                  {
+                      id: "marketingPublish",
+                      label: "多平台发布",
+                      description: "携带当前画布生成视频进入营销工作台，一键分发至抖音、小红书等多平台",
+                      icon: <Megaphone className="size-3.5" />,
+                      group: "workspace",
+                      order: 35,
+                      onClick: () =>
+                          openMarketingPublish(
+                              navigate,
+                              [node.metadata?.assetId ? `asset:${node.metadata.assetId}` : `res:${canvasVideoResId}`],
+                              { prompt: nodeGenerationPrompt(node) },
+                          ),
+                  },
+              ]
+            : allToolsBase;
     const compact = layoutLevel >= 1;
     const narrow = layoutLevel >= 2;
     const inGroup = (group: NodeToolbarGroup) => allTools.filter((tool) => tool.group === group).sort(compareToolbarTools);

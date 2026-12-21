@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+	"time"
 )
 
 // 抖音：2026-11-05 实测，移动分享页（iesdouyin.com/share/video）已改为由页面脚本取数，HTML 里不再有作品数据；
@@ -112,13 +113,29 @@ type douyinDetailBody struct {
 		Notice       string `json:"notice"`
 	} `json:"filter_detail"`
 	AwemeDetail *struct {
-		AwemeID  string            `json:"aweme_id"`
-		Desc     string            `json:"desc"`
-		Duration int64             `json:"duration"`
-		Images   []json.RawMessage `json:"images"`
-		Author   struct {
+		AwemeID    string            `json:"aweme_id"`
+		Desc       string            `json:"desc"`
+		CreateTime int64             `json:"create_time"`
+		Duration   int64             `json:"duration"`
+		Images     []json.RawMessage `json:"images"`
+		Author     struct {
 			Nickname string `json:"nickname"`
 		} `json:"author"`
+		Statistics *struct {
+			PlayCount    *int64 `json:"play_count"`
+			DiggCount    *int64 `json:"digg_count"`
+			CommentCount *int64 `json:"comment_count"`
+			CollectCount *int64 `json:"collect_count"`
+			ShareCount   *int64 `json:"share_count"`
+		} `json:"statistics"`
+		AnchorInfo *struct {
+			Title    string `json:"title"`
+			TitleTag string `json:"title_tag"`
+		} `json:"anchor_info"`
+		Anchors []struct {
+			Title    string `json:"title"`
+			TitleTag string `json:"title_tag"`
+		} `json:"anchors"`
 		Video struct {
 			Duration int64      `json:"duration"`
 			PlayAddr douyinAddr `json:"play_addr"`
@@ -162,6 +179,42 @@ func parseDouyinDetail(body []byte, id string) (*Result, error) {
 	}
 	headers := map[string]string{"User-Agent": desktopUserAgent, "Referer": douyinMediaReferer}
 	result := &Result{Meta: Metadata{ID: firstNonEmpty(aweme.AwemeID, id), Title: aweme.Desc, Author: aweme.Author.Nickname, DurationMs: aweme.Duration}}
+	if aweme.CreateTime > 0 {
+		t := time.Unix(aweme.CreateTime, 0).UTC()
+		result.Meta.PublishedAt = &t
+	}
+	if aweme.Statistics != nil {
+		stats := &WorkStats{
+			Likes:     aweme.Statistics.DiggCount,
+			Comments:  aweme.Statistics.CommentCount,
+			Favorites: aweme.Statistics.CollectCount,
+			Shares:    aweme.Statistics.ShareCount,
+		}
+		// 抖音公开嵌入/详情接口经常隐藏播放量并返回 0；仅在大于 0 时采信，否则留空待创作者助手或人工补采。
+		if aweme.Statistics.PlayCount != nil && *aweme.Statistics.PlayCount > 0 {
+			v := *aweme.Statistics.PlayCount
+			stats.Views = &v
+		}
+		if !stats.empty() {
+			result.Meta.Stats = stats
+		}
+	}
+	if aweme.AnchorInfo != nil && !isDouyinLocationAnchor(aweme.AnchorInfo.TitleTag) {
+		if title := strings.TrimSpace(aweme.AnchorInfo.Title); title != "" {
+			result.Meta.ProductName = title
+		}
+	}
+	if result.Meta.ProductName == "" {
+		for _, anc := range aweme.Anchors {
+			if isDouyinLocationAnchor(anc.TitleTag) {
+				continue
+			}
+			if title := strings.TrimSpace(anc.Title); title != "" {
+				result.Meta.ProductName = title
+				break
+			}
+		}
+	}
 	if result.Meta.DurationMs <= 0 {
 		result.Meta.DurationMs = aweme.Video.Duration
 	}
@@ -196,6 +249,11 @@ func parseDouyinDetail(body []byte, id string) (*Result, error) {
 		return nil, newError(ErrUpstream, "抖音没有返回可用的播放地址", nil)
 	}
 	return result, nil
+}
+
+func isDouyinLocationAnchor(tag string) bool {
+	clean := strings.TrimSpace(tag)
+	return clean == "位置" || clean == "地点" || clean == "poi" || clean == "POI"
 }
 
 func httpURLs(values []string) []string {

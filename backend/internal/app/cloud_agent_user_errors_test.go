@@ -14,7 +14,7 @@ import (
 // 同时不能一律变成"生成失败"。
 func TestUserFacingTaskErrorMatchesCanvasNodeClassification(t *testing.T) {
 	for _, tc := range []struct{ name, raw, want string }{
-		{"connection reset", `Post "https://ai.cangyuansuanli-cn.relay.example.invalid/v1/images/generations": read tcp 192.0.2.45:61229->192.0.2.44:443: read: connection reset by peer`, "网络异常。"},
+		{"connection reset", `Post "https://ai.cangyuansuanli.cn/v1/images/generations": read tcp 192.168.1.7:61229->154.12.46.253:443: read: connection reset by peer`, "网络异常。"},
 		{"dial", `dial tcp 10.0.0.1:443: connect: connection refused`, "网络异常。"},
 		{"upstream 500 with reason", "模型服务暂时不可用（HTTP 500）；上游：Upstream gateway error", "模型服务暂时不可用（HTTP 500）"},
 		{"bare 502", "HTTP 502 Bad Gateway", taskErrorUnavailableMessage},

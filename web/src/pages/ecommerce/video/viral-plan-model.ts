@@ -1,5 +1,105 @@
 import type { VideoCapabilityConfig } from "@/lib/model-capabilities";
-import type { ViralDirectorPlan, ViralInsight, ViralOverlayPosition, ViralPlanAnalysis, ViralPlanOptions, ViralProductEntryPace, ViralScript, ViralScriptInputs, ViralScriptShot, ViralStoryText, ViralTextDesign, ViralTextFont, ViralVoiceBinding } from "@/services/api/viral-plan";
+import type {
+    ViralAttractionDirection,
+    ViralDirectorPlan,
+    ViralInsight,
+    ViralMarketingIntensity,
+    ViralOpeningIntensity,
+    ViralOverlayPosition,
+    ViralPlanAnalysis,
+    ViralPlanOptions,
+    ViralProductEntryMode,
+    ViralProductEntryPace,
+    ViralProductState,
+    ViralScript,
+    ViralScriptInputs,
+    ViralScriptShot,
+    ViralStoryCreativeSettings,
+    ViralStoryDialogue,
+    ViralStorySegment,
+    ViralStoryText,
+    ViralTextDesign,
+    ViralTextFont,
+    ViralVoiceBinding,
+} from "@/services/api/viral-plan";
+
+export const VIRAL_ATTRACTION_DIRECTIONS: readonly { value: ViralAttractionDirection; label: string; hint: string }[] = [
+    { value: "auto", label: "智能推荐", hint: "根据商品属性、目标人群与剧情风格自动匹配差异化吸引方向" },
+    { value: "male_power", label: "男频爽剧", hint: "逆袭翻身、隐藏身份、赌约挑战、实力碾压" },
+    { value: "female_drama", label: "女频爽剧", hint: "情感拉扯、身份反转、家庭秘密、解气成长" },
+    { value: "flirty_twist", label: "暧昧反转", hint: "成年角色高张力双关误会，后段合理揭晓反差喜剧" },
+    { value: "suspense_mystery", label: "悬疑揭秘", hint: "撞破秘密、异常行为、神秘线索、真相反转" },
+    { value: "comedy_contrast", label: "搞笑反差", hint: "一本正经搞笑、古今错位、荒诞但逻辑自洽" },
+    { value: "family_emotion", label: "家庭情感", hint: "夫妻拌嘴、父母子女、代际差异、暖心反转" },
+    { value: "time_travel_brain", label: "穿越脑洞", hint: "现代商品进入古代/修仙世界被误认神器" },
+    { value: "extreme_challenge", label: "极限挑战", hint: "限时任务、高难赌约、全员不看好下破局" },
+    { value: "healing_tearjerker", label: "治愈催泪", hint: "萌宠陪伴、默默守护、遗憾弥补、温情破防" },
+    { value: "workplace_comeback", label: "职场逆袭", hint: "当众受质疑、紧急救急、实操打脸证明实力" },
+    { value: "urban_emotion", label: "都市情感", hint: "成年男女日常交锋、约会救场、生活共鸣" },
+];
+
+export const VIRAL_OPENING_INTENSITIES: readonly { value: ViralOpeningIntensity; label: string; hint: string }[] = [
+    { value: "natural", label: "自然开场", hint: "真实鲜活的生活反常细节引发好奇" },
+    { value: "strong", label: "强力吸睛", hint: "默认 · 直接切入冲突、误会、悬念或身份反差" },
+    { value: "high_conflict", label: "高冲突反转", hint: "高利益赌约、倒计时危机或身份曝光瞬间开场" },
+];
+
+export const VIRAL_PRODUCT_ENTRY_MODES: readonly { value: ViralProductEntryMode; label: string; hint: string }[] = [
+    { value: "auto", label: "智能安排", hint: "默认 · 根据商品、风格与时长自动决定最佳出场点" },
+    { value: "early", label: "前期露出", hint: "较早作为事件道具入画，避免说明书式口播" },
+    { value: "mid", label: "中段植入", hint: "前段纯冲突留人，中段作为破局关键工具登场" },
+    { value: "late", label: "后期揭晓", hint: "前中段悬念拉满，后段作为核心谜底揭晓并实操" },
+];
+
+export const VIRAL_MARKETING_INTENSITIES: readonly { value: ViralMarketingIntensity; label: string; hint: string }[] = [
+    { value: "weak", label: "弱营销·重剧情", hint: "默认 · 减少口播推销，用实际操作与剧情结果体现价值" },
+    { value: "balanced", label: "剧情与营销平衡", hint: "短剧冲突与真实卖点自然结合" },
+    { value: "strong", label: "强营销·重转化", hint: "强化真实卖点证明与结尾转化记忆点，保持完整剧情" },
+];
+
+export const DEFAULT_CREATIVE_SETTINGS: Required<ViralStoryCreativeSettings> = {
+    attractionDirection: "auto",
+    openingIntensity: "strong",
+    productEntryMode: "auto",
+    marketingIntensity: "weak",
+    customRequirement: "",
+};
+
+export function normalizeViralCreativeSettings(value?: Partial<ViralStoryCreativeSettings> | null, fallbackPace?: string | null): Required<ViralStoryCreativeSettings> {
+    const v = value || {};
+    const dir = VIRAL_ATTRACTION_DIRECTIONS.some((d) => d.value === v.attractionDirection) ? v.attractionDirection! : "auto";
+    const intensity = VIRAL_OPENING_INTENSITIES.some((i) => i.value === v.openingIntensity) ? v.openingIntensity! : "strong";
+    const pace = normalizeViralProductEntryPace(fallbackPace);
+    const entryRaw = v.productEntryMode || (pace ? pace : "auto");
+    const entry = VIRAL_PRODUCT_ENTRY_MODES.some((m) => m.value === entryRaw) ? (entryRaw as ViralProductEntryMode) : "auto";
+    const marketing = VIRAL_MARKETING_INTENSITIES.some((m) => m.value === v.marketingIntensity) ? v.marketingIntensity! : "weak";
+    const customRequirement = typeof v.customRequirement === "string" ? v.customRequirement.slice(0, 600) : "";
+    return {
+        attractionDirection: dir,
+        openingIntensity: intensity,
+        productEntryMode: entry,
+        marketingIntensity: marketing,
+        customRequirement,
+    };
+}
+
+export function viralCreativeSettingsMatch(a?: Partial<ViralStoryCreativeSettings> | null, b?: Partial<ViralStoryCreativeSettings> | null, fallbackPace?: string | null) {
+    if (!a && !b) return true;
+    const left = normalizeViralCreativeSettings(a, fallbackPace);
+    const right = normalizeViralCreativeSettings(b, fallbackPace);
+    return (
+        left.attractionDirection === right.attractionDirection &&
+        left.openingIntensity === right.openingIntensity &&
+        left.productEntryMode === right.productEntryMode &&
+        left.marketingIntensity === right.marketingIntensity &&
+        left.customRequirement.trim() === right.customRequirement.trim()
+    );
+}
+
+export function isChildProductInsight(insight?: Partial<ViralInsight> | null, supplement = "") {
+    const joined = [insight?.name, insight?.category, insight?.identity, insight?.problem, supplement, ...(insight?.audience || []), ...(insight?.scenarios || [])].filter(Boolean).join(" ").toLowerCase();
+    return ["儿童", "宝宝", "婴儿", "幼儿", "少儿", "小学生", "母婴", "益智玩具", "童装", "奶瓶", "纸尿裤"].some((kw) => joined.includes(kw));
+}
 
 export const VIRAL_SCENES = ["电商带货", "同城到店", "上门服务", "教育培训"] as const;
 export const VIRAL_LANGUAGES = ["中文", "英文", "日文", "德文", "法文"] as const;
@@ -55,7 +155,11 @@ export const DEFAULT_VIRAL_OPTIONS: ViralPlanOptions = {
     subtitles: false,
     subtitleStyle: "auto",
     subtitleFont: "auto",
-    textOverlays: true,
+    textOverlays: false,
+    bgmMode: "off",
+    bgmResourceId: "",
+    bgmFileName: "",
+    aiDisclaimer: false,
     supplement: "",
     deepThinking: true,
     count: 1,
@@ -155,6 +259,10 @@ export function normalizeViralAnalysis(a?: ViralPlanAnalysis | null): ViralPlanA
         sourceResourceIds: textList(a.sourceResourceIds),
         materials: (Array.isArray(a.materials) ? a.materials : []).map((m) => ({ ...m, description: text(m?.description) })),
         insight: a.insight ? normalizeViralInsight(a.insight) : undefined,
+        openingCandidates: Array.isArray(a.openingCandidates) ? a.openingCandidates : undefined,
+        openingHistory: Array.isArray(a.openingHistory) ? a.openingHistory : undefined,
+        storyVersions: Array.isArray(a.storyVersions) ? a.storyVersions : undefined,
+        scriptSegments: Array.isArray(a.scriptSegments) ? a.scriptSegments : undefined,
         batches: (Array.isArray(a.batches) ? a.batches : []).map((b) => ({ ...b, scripts: (Array.isArray(b?.scripts) ? b.scripts : []).map(normalizeViralScriptShape) })),
     };
 }
@@ -180,7 +288,11 @@ export function normalizeViralOptions(value?: Partial<ViralPlanOptions> | null):
         subtitles: v.subtitles === true && (v.mode === "studio" || !v.displayOnly),
         subtitleStyle: VIRAL_SUBTITLE_STYLES.some((style) => style.value === v.subtitleStyle) ? v.subtitleStyle : "auto",
         subtitleFont: VIRAL_SUBTITLE_FONTS.some((font) => font.value === v.subtitleFont) ? v.subtitleFont : "auto",
-        textOverlays: v.textOverlays !== false,
+        textOverlays: v.textOverlays === true,
+        bgmMode: v.bgmMode === "auto" || v.bgmMode === "scifi" || v.bgmMode === "upbeat" || v.bgmMode === "drama" || v.bgmMode === "custom" ? v.bgmMode : "off",
+        bgmResourceId: typeof v.bgmResourceId === "string" ? v.bgmResourceId.trim() : "",
+        bgmFileName: typeof v.bgmFileName === "string" ? v.bgmFileName.trim() : "",
+        aiDisclaimer: Boolean(v.aiDisclaimer),
         supplement: typeof v.supplement === "string" ? v.supplement : "",
         answers: normalizeViralAnswers(v.answers),
         deepThinking: v.deepThinking ?? DEFAULT_VIRAL_OPTIONS.deepThinking,
@@ -196,6 +308,7 @@ export function normalizeViralOptions(value?: Partial<ViralPlanOptions> | null):
         studioAssets: Array.isArray(v.studioAssets) ? v.studioAssets : undefined,
         productEntryPace: normalizeViralProductEntryPace(v.productEntryPace) || undefined,
         storyRevision: typeof v.storyRevision === "string" ? v.storyRevision : undefined,
+        creativeSettings: v.creativeSettings ? normalizeViralCreativeSettings(v.creativeSettings, v.productEntryPace) : undefined,
         platform: text(v.platform),
         language: v.language && (VIRAL_LANGUAGES as readonly string[]).includes(v.language) ? v.language : DEFAULT_VIRAL_OPTIONS.language,
         contentType: VIRAL_CONTENT_TYPES.includes(v.contentType as (typeof VIRAL_CONTENT_TYPES)[number]) ? v.contentType : "智能匹配",
@@ -230,6 +343,7 @@ export function viralOptionsKey(options?: Partial<ViralPlanOptions> | null) {
         options?.studioStoryId || "",
         options?.studioAssets || [],
         normalizeViralProductEntryPace(options?.productEntryPace),
+        options?.creativeSettings ? viralCreativeKey(normalizeViralCreativeSettings(options.creativeSettings, options.productEntryPace)) : "",
         options?.language,
         options?.contentType || "智能匹配",
         options?.filmingMethod || "智能匹配",
@@ -238,7 +352,10 @@ export function viralOptionsKey(options?: Partial<ViralPlanOptions> | null) {
         Boolean(options?.subtitles),
         options?.subtitleStyle || "auto",
         options?.subtitleFont || "auto",
-        options?.textOverlays !== false,
+        Boolean(options?.textOverlays),
+        options?.bgmMode || "off",
+        options?.bgmResourceId || "",
+        Boolean(options?.aiDisclaimer),
         options?.supplement,
         Object.entries(normalizeViralAnswers(options?.answers)).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
         Boolean(options?.deepThinking),
@@ -386,7 +503,83 @@ type ShotTextField = keyof typeof shotFields;
 
 // 同一个开场只展示一次，编辑首段时同步黄金三秒。单独策划的开场则原样保留。
 function firstBeat(plot: string) {
-    return plot.split(/\n(?=\s*\d+(?:\.\d+)?\s*[-–—])/u, 1)[0].replace(/^0\s*[-–—]\s*\d+(?:\.\d+)?\s*秒\s*/u, "").trim();
+    return plot
+        .split(/\n(?=\s*\d+(?:\.\d+)?\s*[-–—])/u, 1)[0]
+        .replace(/^0+\s*[-–—]\s*\d+(?:\.\d+)?\s*秒(?:\s*[｜|·]\s*[^\n]+)?\s*/u, "")
+        .trim();
+}
+
+export function formatShotClockPoint(sec: number) {
+    const safe = Math.max(0, sec);
+    const mins = Math.floor(safe / 60);
+    const rem = safe - mins * 60;
+    const whole = Math.floor(rem);
+    const frac = Math.round((rem - whole) * 10);
+    const base = `${String(mins).padStart(2, "0")}:${String(whole).padStart(2, "0")}`;
+    return frac > 0 ? `${base}.${frac}` : base;
+}
+
+export function formatShotClockRange(start: number, end: number) {
+    return `${formatShotClockPoint(start)}–${formatShotClockPoint(end)}`;
+}
+
+export function parsePlotSegmentsForDisplay(plot: string, fallbackSeconds: number, structured?: ViralStorySegment[] | null): ViralStorySegment[] {
+    if (structured && structured.length > 0) {
+        return structured;
+    }
+    const lines = (plot || "").replaceAll("\r\n", "\n").split("\n");
+    const segments: ViralStorySegment[] = [];
+    let current: ViralStorySegment | null = null;
+    const flush = () => {
+        if (current && (current.action.trim() || (current.dialogues && current.dialogues.length > 0))) {
+            current.action = current.action.trim();
+            segments.push(current);
+        }
+        current = null;
+    };
+    const headerOnly = /^\s*(\d+)\s*[-–—~至]\s*(\d+)\s*秒(?:\s*[｜|·:：]\s*([^\n]+))?\s*$/u;
+    const headerInline = /^\s*(\d+)\s*[-–—~至]\s*(\d+)\s*秒(?:\s*[｜|]\s*([^\s]+))?\s+([\s\S]+)$/u;
+    const dialogueLine = /^([^：:“”"'\s]{1,24})\s*[：:]\s*[“「"]([^”」"\n]+)[”」"]\s*$/u;
+
+    const inferState = (txt: string): ViralProductState => {
+        if (/实际使用|自然使用|实操|装入|驾驶|涂抹|操作/u.test(txt)) return "IN_USE";
+        if (/商品登场|出现在|停在/u.test(txt)) return "VISIBLE";
+        if (/结局回收|效果/u.test(txt)) return "RESULT";
+        return "NOT_PRESENT";
+    };
+
+    for (const raw of lines) {
+        const line = raw.trim();
+        if (!line) continue;
+        const m1 = headerOnly.exec(line);
+        if (m1) {
+            flush();
+            const phase = (m1[3] || "").trim();
+            current = { startSec: Number(m1[1]), endSec: Number(m1[2]), phase, action: "", dialogues: [], productState: inferState(phase) };
+            continue;
+        }
+        const m2 = headerInline.exec(line);
+        if (m2) {
+            flush();
+            const phase = (m2[3] || "").trim();
+            const rest = (m2[4] || "").trim();
+            current = { startSec: Number(m2[1]), endSec: Number(m2[2]), phase, action: rest, dialogues: [], productState: inferState(phase + " " + rest) };
+            continue;
+        }
+        if (!current) {
+            current = { startSec: 0, endSec: Math.max(3, fallbackSeconds), phase: "剧情正文", action: "", dialogues: [], productState: "NOT_PRESENT" };
+        }
+        const dm = dialogueLine.exec(line);
+        if (dm) {
+            current.dialogues = [...(current.dialogues || []), { speaker: dm[1].trim(), line: dm[2].trim() }];
+        } else if ((line.startsWith("“") && line.endsWith("”")) || (line.startsWith('"') && line.endsWith('"'))) {
+            current.dialogues = [...(current.dialogues || []), { speaker: "", line: line.slice(1, -1).trim() }];
+        } else {
+            current.action = current.action ? `${current.action}\n${line}` : line;
+        }
+    }
+    flush();
+    return segments;
 }
 
 export function storyNote(story: ViralStoryText) {
@@ -410,7 +603,7 @@ export function viralScriptEditText(script: ViralScript, notepad = false) {
         [
             `${notepad ? "" : "### "}${shot.start}–${shot.end} 秒`,
             ...Object.entries(shotFields)
-                .filter(([field]) => notepad ? field === "visual" || shot[field as ShotTextField] : !optionalShotFields.has(field) || shot[field as ShotTextField] !== undefined)
+                .filter(([field]) => (notepad ? field === "visual" || shot[field as ShotTextField] : !optionalShotFields.has(field) || shot[field as ShotTextField] !== undefined))
                 .map(([field, label]) => `${notepad ? "" : "- "}${label}：${field === "overlayPosition" ? VIRAL_OVERLAY_POSITIONS[shot.overlayPosition as ViralOverlayPosition] || "" : shot[field as ShotTextField] || ""}`),
         ].join("\n"),
     );

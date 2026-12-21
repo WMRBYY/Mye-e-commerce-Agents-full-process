@@ -51,6 +51,10 @@ func (s *Service) CreateTask(userID string, req CreateTaskRequest) (*model.Task,
 	if existing != nil {
 		return existing, nil
 	}
+	if submissionID == "" && req.creationPrepare != nil && req.creationPrepare.SubmissionID != "" {
+		submissionID = req.creationPrepare.SubmissionID
+		submissionHash = req.creationPrepare.SubmissionHash
+	}
 	if req.studioAssetApproval {
 		req.admission = &taskAdmission{ID: submissionID, MaxCharge: *req.MaxChargeMicrocredits}
 	}
@@ -141,9 +145,15 @@ func (s *Service) CreateTask(userID string, req CreateTaskRequest) (*model.Task,
 				}
 			}
 			// 工作台走通用任务队列，阶段思考意图同模型一样由后台配置决定，不能信任客户端覆盖。
+			// 商品识别/参考分屏识别是结构化 JSON 提取，强制关闭思考避免耗时数分钟和输出预算耗尽。
 			thinking := setting.VisionThinkingLevel
 			if stage == "planning" {
 				thinking = setting.ThinkingLevel
+				if locked, _ := metadata["ecommerceReferenceLockedPlanning"].(bool); locked {
+					thinking = ThinkingLevelOff
+				}
+			} else if stage == ecommercePackageRecognitionStage {
+				thinking = ThinkingLevelOff
 			}
 			options, _ := normalizedInput["textOptions"].(map[string]any)
 			if options == nil {
@@ -534,7 +544,18 @@ func (s *Service) requireTaskGenerationFeatures(userID, projectID, taskType, ope
 	}
 	metadata, _ := input["metadata"].(map[string]any)
 	ecommerceID := strings.TrimSpace(stringValue(metadata["ecommerceProjectId"]))
+	vrID := strings.TrimSpace(stringValue(metadata["videoReplicationProjectId"]))
 	ecommerce := len(preparingCommerce) > 0 && preparingCommerce[0] && taskType == "canvas_image"
+	videoReplicationImage := false
+	if vrID != "" && (taskType == "canvas_image" || stringValue(input["mode"]) == "image" || workbenchKind == WorkbenchKindImage) {
+		if _, err := s.repo.VideoReplicationProject(userID, vrID); err != nil {
+			return NotFound("视频复刻项目不存在")
+		}
+		if err := s.RequireFeature(FeatureEcommerceVideo); err != nil {
+			return err
+		}
+		videoReplicationImage = true
+	}
 	if ecommerceID != "" {
 		if _, err := s.repo.EcommerceProject(userID, ecommerceID); err != nil {
 			return NotFound("电商项目不存在")
@@ -585,7 +606,7 @@ func (s *Service) requireTaskGenerationFeatures(userID, projectID, taskType, ope
 	if taskType == "canvas_image" || stringValue(input["mode"]) == "image" || workbenchKind == WorkbenchKindImage {
 		// The retired standalone toolbox is a separate product entry. An owned
 		// ecommerce project is governed by ecommerce availability instead.
-		if ecommerce {
+		if ecommerce || videoReplicationImage {
 			return nil
 		}
 		return s.RequireFeature(FeatureImageWorkbench)

@@ -81,7 +81,7 @@ func TestStudioOptionOriginals(t *testing.T) {
 			}
 		}
 	}
-	if n != 363 {
+	if n != 390 {
 		t.Fatal(n)
 	}
 }

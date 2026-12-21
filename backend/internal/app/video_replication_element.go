@@ -391,6 +391,16 @@ func videoReplicationImageFailureText(message string) string {
 // 同时最多 videoReplicationImageConcurrency 张；网络等临时错误自动重新提交（最多 videoReplicationImageAttempts 次）。
 // 用户同时进行的任务满了就等已有任务完成再继续提交，不把超出的直接丢掉；最多等 videoReplicationElementTimeout。
 func (s *Service) runVideoReplicationImageTasks(userID, projectID string, requests []WorkbenchTaskInput, stage string) (map[int]string, map[int]string) {
+	return s.runVideoReplicationImageTasksWith(userID, projectID, requests, stage, videoReplicationElementPoll, videoReplicationElementTimeout)
+}
+
+func (s *Service) runVideoReplicationImageTasksWith(userID, projectID string, requests []WorkbenchTaskInput, stage string, poll, timeout time.Duration) (map[int]string, map[int]string) {
+	if poll <= 0 {
+		poll = videoReplicationElementPoll
+	}
+	if timeout <= 0 {
+		timeout = videoReplicationElementTimeout
+	}
 	total := len(requests)
 	queue := make([]int, 0, total)
 	for index := range requests {
@@ -411,11 +421,13 @@ func (s *Service) runVideoReplicationImageTasks(userID, projectID string, reques
 		failures[position] = videoReplicationImageFailureText(message)
 		return false
 	}
-	deadline := time.Now().Add(videoReplicationElementTimeout)
+	deadline := time.Now().Add(timeout)
 	for (len(queue) > 0 || len(tasks) > 0) && time.Now().Before(deadline) {
 		for len(queue) > 0 && len(tasks) < videoReplicationImageConcurrency {
 			position := queue[0]
-			task, err := s.CreateWorkbenchTask(userID, requests[position], "", "vr-element-"+newID())
+			req := requests[position]
+			req.VideoReplicationProjectID = projectID
+			task, err := s.CreateWorkbenchTask(userID, req, "", "vr-element-"+newID())
 			if err != nil {
 				if videoReplicationActiveLimit(err) {
 					break
@@ -434,7 +446,7 @@ func (s *Service) runVideoReplicationImageTasks(userID, projectID string, reques
 			tasks[position] = task.ID
 		}
 		_ = s.repo.UpdateVideoReplicationProject(userID, projectID, map[string]any{"stage": fmt.Sprintf("%s：%d/%d", stage, len(results)+len(failures), total)})
-		time.Sleep(videoReplicationElementPoll)
+		time.Sleep(poll)
 		for position, taskID := range tasks {
 			task, err := s.repo.TaskForUser(userID, taskID)
 			if err != nil {

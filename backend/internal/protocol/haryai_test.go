@@ -26,7 +26,7 @@ func TestHaryAIPackageIdentity(t *testing.T) {
 		t.Fatalf("manifest = %#v", pkg.Manifest.Metadata)
 	}
 	provider := pkg.Manifest.Contributes.Providers[0]
-	if provider.ID != haryaiProvider || provider.BaseURL != "https://api.haryai-com.relay.example.invalid" || provider.Auth.Type != "bearer" || provider.Auth.Field != "apiKey" {
+	if provider.ID != haryaiProvider || provider.BaseURL != "https://api.haryai.com" || provider.Auth.Type != "bearer" || provider.Auth.Field != "apiKey" {
 		t.Fatalf("provider = %#v", provider)
 	}
 	if provider.RequiresPublicMediaURLs {
@@ -42,7 +42,7 @@ func TestHaryAISendsReferencesInline(t *testing.T) {
 		Prompt: "参考图1 里的人走进咖啡馆",
 		Images: []MediaReference{
 			// A canvas resource: 影策 keeps its own URL beside the inlined bytes.
-			{URL: "http://192.0.2.43:3000/api/public/resources/x/file", DataURL: inline, Role: "reference_image", Order: 1},
+			{URL: "http://47.100.97.117:3000/api/public/resources/x/file", DataURL: inline, Role: "reference_image", Order: 1},
 			// A public URL with no bytes goes as is.
 			{URL: "https://cdn.example/second.png", Role: "reference_image", Order: 2},
 		},
@@ -85,7 +85,7 @@ func TestHaryAIParsesGatewayTask(t *testing.T) {
 	if err != nil || poll.Method != "GET" || poll.Path != "/api/v3/contents/generations/tasks/"+created.TaskID {
 		t.Fatalf("poll = %#v, err=%v", poll, err)
 	}
-	video := "https://api.haryai-com.relay.example.invalid/v1/tasks/task_BjFVIBUh4Mgh9KTKo6xD5tTk8YlnO0uC/artifacts/video/content"
+	video := "https://api.haryai.com/v1/tasks/task_BjFVIBUh4Mgh9KTKo6xD5tTk8YlnO0uC/artifacts/video/content"
 	state, err := adapter.ParsePoll(context.Background(), PollContext{TaskID: created.TaskID}, []byte(`{"id":"task_BjFVIBUh4Mgh9KTKo6xD5tTk8YlnO0uC","model":"dreamina-seedance-2-5-flash-261115","status":"succeeded","content":{"video_url":"`+video+`"},"usage":{"completion_tokens":115290,"total_tokens":115290}}`))
 	if err != nil {
 		t.Fatal(err)

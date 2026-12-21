@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { App } from "antd";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { Check, ClipboardPaste, Film, FolderOpen, Link2, LoaderCircle, Mic, Music2, Pause, Play, Search, Square, Star, Upload, X } from "lucide-react";
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 
 import { resourceFileUrl, resourceIdFromStorageKey } from "@/services/api/resources";
@@ -16,6 +16,17 @@ import { favoriteWithNotice, useShopFavorites } from "./shop-edits";
 
 export type MediaKind = "video" | "audio";
 export type MediaPick = { resourceId: string; name: string };
+
+export function filterMediaLibraryFiles(kind: MediaKind, files: File[]): File[] {
+    if (kind === "video") {
+        return files.filter((file) => file.type === "video/mp4" || file.type === "video/quicktime" || /\.(mp4|mov)$/i.test(file.name));
+    }
+    return files.filter((file) => file.type.startsWith("audio/") || /\.(mp3|wav|m4a|aac|ogg|flac|webm)$/i.test(file.name));
+}
+
+function hasDraggedFiles(event: DragEvent<HTMLElement>) {
+    return Array.from(event.dataTransfer?.types || []).includes("Files") || (event.dataTransfer?.files?.length || 0) > 0;
+}
 type Item = { id: string; resourceId: string; name: string; url: string; cover?: string; durationMs?: number; preset?: (typeof VOICE_PRESETS)[number] };
 type Source = "works" | "mine" | "presets";
 
@@ -353,8 +364,10 @@ export function ShopMediaLibrary({
     const [picked, setPicked] = useState<Item[]>([]);
     const [linkOpen, setLinkOpen] = useState(false);
     const [uploading, setUploading] = useState(false);
+    const [dragging, setDragging] = useState(false);
     const [playing, setPlaying] = useState("");
     const [preview, setPreview] = useState<Item | null>(null);
+    const dragDepth = useRef(0);
     const player = useRef<HTMLAudioElement | null>(null);
     const fileInput = useRef<HTMLInputElement>(null);
     const dialog = useRef<HTMLDivElement>(null);
@@ -407,6 +420,8 @@ export function ShopMediaLibrary({
         if (!open) {
             setPicked([]);
             setLinkOpen(false);
+            setDragging(false);
+            dragDepth.current = 0;
             setPreview(null);
             player.current?.pause();
             setPlaying("");
@@ -474,9 +489,65 @@ export function ShopMediaLibrary({
         try {
             await onUpload(files.slice(0, max));
             onClose();
+        } catch (cause) {
+            message.error(cause instanceof Error ? cause.message : "上传失败");
         } finally {
             setUploading(false);
         }
+    };
+    const handleFileDragEnter = (event: DragEvent<HTMLDivElement>) => {
+        if (!hasDraggedFiles(event)) return;
+        event.preventDefault();
+        event.stopPropagation();
+        dragDepth.current += 1;
+        if (!uploading && max > 0) setDragging(true);
+    };
+    const handleFileDragOver = (event: DragEvent<HTMLDivElement>) => {
+        if (!hasDraggedFiles(event)) return;
+        event.preventDefault();
+        event.stopPropagation();
+        if (event.dataTransfer) event.dataTransfer.dropEffect = uploading || max <= 0 ? "none" : "copy";
+        if (!uploading && max > 0) setDragging(true);
+    };
+    const handleFileDragLeave = (event: DragEvent<HTMLDivElement>) => {
+        if (!hasDraggedFiles(event)) return;
+        event.preventDefault();
+        event.stopPropagation();
+        dragDepth.current = Math.max(0, dragDepth.current - 1);
+        if (dragDepth.current === 0) setDragging(false);
+    };
+    const handleFileDrop = (event: DragEvent<HTMLDivElement>) => {
+        event.preventDefault();
+        event.stopPropagation();
+        dragDepth.current = 0;
+        setDragging(false);
+        const dropped = Array.from(event.dataTransfer?.files || []);
+        if (!dropped.length) return;
+        if (uploading) {
+            message.info("正在上传，请稍候");
+            return;
+        }
+        if (max <= 0) {
+            message.warning(kind === "video" ? "已达到参考视频数量上限，请先移除已填入的视频" : "已达到参考音频数量上限，请先移除已填入的音频");
+            return;
+        }
+        const matched = filterMediaLibraryFiles(kind, dropped);
+        if (!matched.length) {
+            message.warning(kind === "video" ? "参考视频只支持拖入 MP4 或 MOV 文件" : "请拖入音频文件（MP3 / WAV / M4A 等）");
+            return;
+        }
+        void upload(matched);
+    };
+    const handleScrimDragOver = (event: DragEvent<HTMLDivElement>) => {
+        if (!hasDraggedFiles(event)) return;
+        event.preventDefault();
+        if (event.dataTransfer) event.dataTransfer.dropEffect = "none";
+    };
+    const handleScrimDrop = (event: DragEvent<HTMLDivElement>) => {
+        if (!hasDraggedFiles(event)) return;
+        event.preventDefault();
+        dragDepth.current = 0;
+        setDragging(false);
     };
 
     const sources: Array<[Source, string, ReactNode]> =
@@ -493,14 +564,27 @@ export function ShopMediaLibrary({
     return createPortal(
         <AnimatePresence>
             {open ? (
-                <motion.div className="sml-scrim ms-scope" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onPointerDown={(event) => event.target === event.currentTarget && onClose()}>
+                <motion.div
+                    className="sml-scrim ms-scope"
+                    initial={{ opacity: 0 }}
+                    animate={{ opacity: 1 }}
+                    exit={{ opacity: 0 }}
+                    onPointerDown={(event) => event.target === event.currentTarget && onClose()}
+                    onDragOver={handleScrimDragOver}
+                    onDrop={handleScrimDrop}
+                >
                     <motion.div
                         className="sml"
+                        data-dragging={dragging || undefined}
                         ref={dialog}
                         role="dialog"
                         aria-modal="true"
                         tabIndex={-1}
                         aria-label={guided ? purpose : `素材库 · ${label}`}
+                        onDragEnter={handleFileDragEnter}
+                        onDragOver={handleFileDragOver}
+                        onDragLeave={handleFileDragLeave}
+                        onDrop={handleFileDrop}
                         initial={reduced ? false : { opacity: 0, y: 20, scale: 0.97, filter: "blur(6px)" }}
                         animate={{ opacity: 1, y: 0, scale: 1, filter: "blur(0px)" }}
                         exit={{ opacity: 0, y: 12, scale: 0.98 }}
@@ -596,9 +680,9 @@ export function ShopMediaLibrary({
                             ) : null}
                             <div className="sml-body" data-kind={kind}>
                                 <div className="sml-upload-col">
-                                    <button type="button" className="sml-upload" data-kind={kind} disabled={uploading || max <= 0} onClick={() => fileInput.current?.click()}>
+                                    <button type="button" className="sml-upload" data-kind={kind} data-dragging={dragging || undefined} disabled={uploading || max <= 0} onClick={() => fileInput.current?.click()}>
                                         <span className="sml-upload-icon">{uploading ? <LoaderCircle className="sp-spin size-4" /> : <Upload className="size-4" />}</span>
-                                        <strong>{guided ? (kind === "video" ? "上传本地视频" : "上传单人录音") : "本地上传"}</strong>
+                                        <strong>{dragging ? "松开即可上传" : guided ? (kind === "video" ? "上传本地视频" : "上传单人录音") : "本地上传"}</strong>
                                         <small>
                                             {guided ? (kind === "video" ? "MP4 或 MOV · 至少 4 秒" : "选用人声清晰、无配乐的录音") : kind === "video" ? "或把文件拖进来 · MP4 / MOV" : `上传 1 段参考音频，台词按这个声音配音；不上传就自动生成配音`}
                                         </small>

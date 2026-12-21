@@ -52,5 +52,5 @@ func ecommerceFreeDetailImagePrompt(plan model.EcommercePlan, page model.Ecommer
 	if page.BottomJoin != "" {
 		subject += "\n【下边缘衔接】" + page.BottomJoin
 	}
-	return freeDetailWholePagePrompt(plan, page) + "\n【自由创作本屏执行】" + subject + "\n沿用整套视觉系统的商品色板、字体、版心和光向。灵感图不决定商品事实或强制布局；上下边缘10%–14%必须自然衔接：若本屏含满幅人物/实拍生活照，在贴近切线边缘时必须通过柔和光雾渐变无缝消融进共用底色，或装入微圆角画框露出连续背景底色，绝不让实拍画面硬切在底边/顶边留下明显接缝线；不加横色条、外框、页脚或空白隔断。只输出当前连续区段，不把它设计为独立海报。"
+	return freeDetailWholePagePrompt(plan, page) + "\n【自由创作本屏执行】" + subject + "\n沿用整套视觉系统的字体层级、章节编号、圆角白缝与统一画布底色，但段内大胆执行本屏专属的商业棚拍舞台、高反差撞色背景、Bento矩阵或全新生活场景，绝不复制上一屏的木桌/碎叶影/发黄光雾！顶部/底部仅以利落的纯净标题带、圆角画框外边距或极窄衔接带(4%–6%)对齐共用底色，严禁用大面积发雾渐变吞噬画面层次，不加丑陋粗横条或廉价页框。只输出当前连续区段，确保即生即用。"
 }

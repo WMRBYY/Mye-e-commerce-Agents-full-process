@@ -38,11 +38,39 @@ func TestCompleteHierarchyHasBilingualPathsAndAnApplicableMethod(t *testing.T) {
 			leaves++
 		}
 		m := Method(node)
-		if m.Playbook.ID == "" || m.Playbook.Scene == "" || m.Playbook.Focus == "" || m.Playbook.Typography == "" || m.Playbook.Story == "" || m.Playbook.HeroStyle == "" {
-			t.Fatal("unrouted category", node.ID)
+		if m.Playbook.ID == "" || m.Playbook.Scene == "" || m.Playbook.Focus == "" || m.Playbook.Typography == "" || m.Playbook.Story == "" || m.Playbook.HeroStyle == "" || m.Playbook.StudioStage == "" || m.Playbook.FidelityGuard == "" {
+			t.Fatal("unrouted or incomplete category playbook", node.ID)
 		}
 		if fit := m.Playbook.BuyerShareFit(); fit != "recommended" && fit != "optional" && fit != "avoid" {
 			t.Fatalf("invalid buyer share fit %q for %s", fit, node.ID)
+		}
+	}
+	for _, pb := range RootPlaybooks {
+		if pb.StudioStage == "" || pb.FidelityGuard == "" {
+			t.Fatalf("root playbook %s missing StudioStage or FidelityGuard", pb.ID)
+		}
+	}
+	for _, pb := range FamilyPlaybooks {
+		if _, ok := Lookup(pb.ID); !ok {
+			t.Fatalf("family playbook %s does not exist in taxonomy", pb.ID)
+		}
+		if pb.StudioStage == "" || pb.FidelityGuard == "" {
+			t.Fatalf("family playbook %s missing StudioStage or FidelityGuard", pb.ID)
+		}
+	}
+	for _, tc := range []struct{ query, wantID string }{
+		{"潮玩手办", "tg"},
+		{"鹅绒被", "hg"},
+		{"行车记录仪", "vp"},
+		{"电动牙刷", "hb"},
+		{"西湖龙井", "fb"},
+		{"双肩包", "lb"},
+		{"奶瓶", "bt"},
+		{"手表", "aa"},
+	} {
+		m := Resolve(tc.query)
+		if m.Playbook.StudioStage == "" || m.Playbook.FidelityGuard == "" {
+			t.Fatalf("resolved %s missing StudioStage/FidelityGuard: %+v", tc.query, m.Playbook)
 		}
 	}
 	for _, tc := range []struct{ query, wantFit string }{

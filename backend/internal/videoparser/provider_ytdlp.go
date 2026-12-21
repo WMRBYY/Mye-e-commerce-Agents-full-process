@@ -7,6 +7,7 @@ import (
 	"math"
 	"os"
 	"strings"
+	"time"
 )
 
 // ytdlpProvider 调用自部署的 yt-dlp（Unlicense，PyPI 基础包，不装 GPL 的可选依赖）只做元数据解析：
@@ -111,6 +112,11 @@ type ytdlpInfo struct {
 	Thumbnail    string        `json:"thumbnail"`
 	WebpageURL   string        `json:"webpage_url"`
 	Duration     *float64      `json:"duration"`
+	ViewCount    *int64        `json:"view_count"`
+	LikeCount    *int64        `json:"like_count"`
+	CommentCount *int64        `json:"comment_count"`
+	RepostCount  *int64        `json:"repost_count"`
+	Timestamp    *int64        `json:"timestamp"`
 	IsLive       *bool         `json:"is_live"`
 	LiveStatus   string        `json:"live_status"`
 	Availability string        `json:"availability"`
@@ -141,6 +147,19 @@ func parseYTDLPOutput(stdout []byte) (*Result, error) {
 		formats = []ytdlpFormat{info.ytdlpFormat}
 	}
 	result := &Result{Meta: Metadata{ID: info.ID, Title: info.Title, Author: firstNonEmpty(info.Uploader, info.Channel), CoverURL: info.Thumbnail, SourceURL: info.WebpageURL}}
+	if info.Timestamp != nil && *info.Timestamp > 0 {
+		t := time.Unix(*info.Timestamp, 0).UTC()
+		result.Meta.PublishedAt = &t
+	}
+	stats := &WorkStats{
+		Views:    info.ViewCount,
+		Likes:    info.LikeCount,
+		Comments: info.CommentCount,
+		Shares:   info.RepostCount,
+	}
+	if !stats.empty() {
+		result.Meta.Stats = stats
+	}
 	if info.Duration != nil && *info.Duration > 0 && !math.IsInf(*info.Duration, 0) {
 		result.Meta.DurationMs = int64(math.Round(*info.Duration * 1000))
 	}

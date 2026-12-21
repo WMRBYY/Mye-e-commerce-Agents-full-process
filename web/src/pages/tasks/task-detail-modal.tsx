@@ -1,9 +1,12 @@
 import { App, Button } from "antd";
-import { AlertCircle, Bug, Copy, Maximize2, RefreshCw, RotateCcw, X } from "lucide-react";
+import { AlertCircle, Bug, Copy, Maximize2, Megaphone, RefreshCw, RotateCcw, X } from "lucide-react";
 import { useState } from "react";
+import { useNavigate } from "react-router";
 import { useTranslation } from "react-i18next";
 
 import { MediaPreview } from "@/components/media-preview";
+import { openMarketingPublish } from "@/lib/marketing-navigation";
+import { resourceIdFromStorageKey, resourceStorageKeyFromUrl } from "@/services/api/resources";
 import { AppModal } from "@/components/ui/product/app-modal";
 import { RelativeTime } from "@/components/ui/product/relative-time";
 import { currentLocale, translate } from "@/i18n";
@@ -94,12 +97,20 @@ function TaskDetailContent({
     onCopy: (value: string) => void;
 }) {
     const { t } = useTranslation();
+    const navigate = useNavigate();
     const KindIcon = taskKindIcon(task);
     const active = isTaskActive(task);
     const failed = isTaskFailed(task);
     const retryBlocked = isTaskRetryBlocked(task);
     const stageLabel = generationTaskStageLabel(task);
     const mediaUrls = resultMediaUrls(task.resultJson);
+    const firstVideoResId =
+        task.status === "succeeded"
+            ? mediaUrls
+                  .filter((u) => isVideoResult(u, task.type))
+                  .map((u) => resourceIdFromStorageKey(resourceStorageKeyFromUrl(u)))
+                  .find(Boolean) || (task.previewKind === "video" && task.previewUrl ? resourceIdFromStorageKey(resourceStorageKeyFromUrl(task.previewUrl)) : "")
+            : "";
     const title = task.prompt || t("library.tasks.row.untitled");
     const parameters = taskParameterFields(task.inputJson);
     const facts: Array<{ label: string; value: string }> = [
@@ -259,6 +270,18 @@ function TaskDetailContent({
                     <Copy aria-hidden="true" />
                 </button>
                 <div className="task-detail-actions">
+                    {firstVideoResId ? (
+                        <Button
+                            type="primary"
+                            icon={<Megaphone className="size-4" />}
+                            onClick={() => {
+                                onClose();
+                                openMarketingPublish(navigate, [`res:${firstVideoResId}`], { prompt: task.prompt });
+                            }}
+                        >
+                            多平台发布
+                        </Button>
+                    ) : null}
                     {failed ? (
                         <Button icon={<Bug className="size-4" />} onClick={onExportDiagnostics}>
                             {t("library.tasks.detail.exportDiagnostics")}

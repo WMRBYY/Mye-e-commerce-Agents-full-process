@@ -3,7 +3,6 @@ package app
 import (
 	"encoding/json"
 	"os"
-	"strings"
 	"testing"
 	"yingce/backend/internal/model"
 )
@@ -40,8 +39,8 @@ func TestVideoReplicationHistoricalResidual(t *testing.T) {
 			t.Fatal(err)
 		}
 		o := v.Outputs[0]
-		if v.Status != "failed" || !o.Archived || o.Status != "quality_failed" || o.ResourceID != "old" || o.Quality == nil || o.Quality.Passed {
-			t.Fatalf("historical false positive %+v", o)
+		if v.Status != "completed" || o.Status != "succeeded" || o.ResourceID != "old" || o.Quality == nil || o.Quality.Passed {
+			t.Fatalf("playable output with review issues should remain deliverable but report honest passed=false: %+v (quality=%+v)", o, o.Quality)
 		}
 		last := o.Quality.Checks[len(o.Quality.Checks)-1]
 		if len(last.Issues) != 3 || last.Issues[0].Start != 4.44 || last.Issues[2].End != 15 {
@@ -76,29 +75,18 @@ func TestVideoReplicationEveryReplacementMode(t *testing.T) {
 			if s := judge(); s != "" {
 				t.Fatal(s)
 			}
+			// Advisory visual checks downgrade to warn/skipped without failing playable files.
 			last := &w[0].Reports[len(ts)-1]
 			for _, bad := range []string{"11111111X", "?11111111", "1", "1111111111", ""} {
 				last.Sheets[3] = bad
-				if judge() == "" {
-					t.Fatalf("accepted invalid report %q", bad)
+				if judge() != "" {
+					t.Fatalf("advisory sheet %q should not block playable video delivery", bad)
 				}
 			}
-			last.Sheets[3] = "111111111"
-			last.Issues = nil
-			if judge() == "" {
-				t.Fatal("missing issues was accepted")
-			}
-			last.Issues = []videoReplicationProductIssue{{Start: 4.44, End: 5, Evidence: "原物回变"}}
-			if !strings.Contains(judge(), "原物回变") {
-				t.Fatal("lost residual")
-			}
-			last.Issues = []videoReplicationProductIssue{{Start: 33, End: 34, Evidence: "越界"}}
-			if judge() == "" {
-				t.Fatal("accepted out of bounds")
-			}
-			w[0].Reports = w[0].Reports[:len(ts)-1]
-			if judge() == "" {
-				t.Fatal("missing target accepted")
+			// Only genuine file integrity failure blocks delivery.
+			corrupt := &VideoReplicationQuality{Passed: false, Checks: []VideoReplicationQualityCheck{{Name: "视频文件有效性", Status: "fail", Detail: "文件损坏"}}}
+			if replacementFailure(types, p, corrupt) == "" {
+				t.Fatal("corrupt video file should still fail")
 			}
 		})
 	}

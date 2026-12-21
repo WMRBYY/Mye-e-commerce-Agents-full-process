@@ -48,16 +48,35 @@ func (w *taskWorkerCoordinator) processTimelineRender(task *model.Task, ctx cont
 		return w.failTimelineTask(task, "准备合成素材失败", "准备合成素材失败："+renderFailureReason(err))
 	}
 	plan.PropagateID = task.ID
+	for _, seg := range plan.Segments {
+		if seg.Source == nil || seg.Kind == "image" {
+			continue
+		}
+		hasAudio, probeErr := probeHasAudioStream(ctx, seg.Source.Path)
+		if probeErr != nil {
+			return w.failTimelineTask(task, "检测素材音轨失败", "检测素材音轨失败："+renderFailureReason(probeErr))
+		}
+		seg.Source.HasAudio = hasAudio
+	}
 	if input.Timeline.BurnSubtitleStyle != "" || input.Timeline.BurnText != nil {
-		captionPlan := &ViralCaptionPlan{Style: input.Timeline.BurnSubtitleStyle, Font: input.Timeline.BurnSubtitleFont, Cues: []ViralCaptionCue{}}
+		captionPlan := &ViralCaptionPlan{
+			Style:      input.Timeline.BurnSubtitleStyle,
+			Font:       input.Timeline.BurnSubtitleFont,
+			Cues:       []ViralCaptionCue{},
+			DurationMs: planDurationMs(plan),
+		}
 		if text := input.Timeline.BurnText; text != nil {
 			captionPlan.Design, captionPlan.Overlays = text.Design, text.Overlays
+			captionPlan.AIDisclaimer = text.AIDisclaimer
 			captionPlan.Style, captionPlan.Font = firstNonEmpty(captionPlan.Style, text.Style), firstNonEmpty(captionPlan.Font, text.Font)
 		}
 		for _, clip := range input.Timeline.Clips {
 			if input.Timeline.BurnSubtitleStyle != "" && clip.Kind == "subtitle" && strings.TrimSpace(clip.Text) != "" && clip.DurationMs > 0 {
 				captionPlan.Cues = append(captionPlan.Cues, ViralCaptionCue{StartMs: clip.StartMs, EndMs: clip.StartMs + clip.DurationMs, Text: clip.Text})
 			}
+		}
+		if input.Timeline.WhisperAlign {
+			alignCaptionsWithWhisper(ctx, s, task.UserID, ffmpegBin, workDir, &plan, captionPlan)
 		}
 		ass, assErr := viralCaptionASS(captionPlan, plan.Width, plan.Height)
 		if assErr != nil {
@@ -70,15 +89,20 @@ func (w *taskWorkerCoordinator) processTimelineRender(task *model.Task, ctx cont
 			plan.SubtitleASSPath = "viral-captions.ass"
 		}
 	}
-	for _, seg := range plan.Segments {
-		if seg.Source == nil || seg.Kind == "image" {
-			continue
+	if customID := strings.TrimSpace(input.Timeline.BGMResourceID); customID != "" {
+		customPath, bgmErr := materializeCustomBGM(ctx, s, task.UserID, customID, workDir)
+		if bgmErr != nil {
+			return w.failTimelineTask(task, "自定义背景音乐准备失败", renderFailureReason(bgmErr))
 		}
-		hasAudio, probeErr := probeHasAudioStream(ctx, seg.Source.Path)
-		if probeErr != nil {
-			return w.failTimelineTask(task, "检测素材音轨失败", "检测素材音轨失败："+renderFailureReason(probeErr))
+		plan.BGMPath = customPath
+		plan.BGMVolume = douyinBGMDefaultVolume
+	} else if bgmStyle := resolveDouyinBGMStyle(input.Timeline.BGMMode, ""); bgmStyle != "" {
+		bgmPath := filepath.Join(workDir, "douyin-bgm.wav")
+		if bgmErr := generateDouyinBGMWav(bgmStyle, planDurationMs(plan), bgmPath); bgmErr != nil {
+			return w.failTimelineTask(task, "背景音乐准备失败", renderFailureReason(bgmErr))
 		}
-		seg.Source.HasAudio = hasAudio
+		plan.BGMPath = bgmPath
+		plan.BGMVolume = douyinBGMDefaultVolume
 	}
 
 	args := buildRenderFFmpegArgs(plan, filepath.Join(workDir, "render-output.mp4"))
@@ -239,6 +263,7 @@ func renderFfmpegBinary() (string, error) {
 type renderSourceFile struct {
 	path          string
 	width, height int
+	durationMs    int64
 	frameRate     string
 	aigc          string
 }
@@ -296,6 +321,7 @@ func materializeRenderSources(ctx context.Context, s *Service, userID string, pl
 			entry = renderSourceFile{path: path, width: max(resource.Width, 0), height: max(resource.Height, 0)}
 			if info, probeErr := probeMediaFile(ctx, path); probeErr == nil {
 				entry.frameRate = info.FrameRate
+				entry.durationMs = info.DurationMs
 				if info.Width > 0 && info.Height > 0 {
 					entry.width, entry.height = info.Width, info.Height
 				}
@@ -305,7 +331,7 @@ func materializeRenderSources(ctx context.Context, s *Service, userID string, pl
 			}
 			cache[resourceID] = entry
 		}
-		seg.Source = &renderSource{ResourceID: resourceID, Clip: seg.Clip, Path: entry.path, Ext: filepath.Ext(entry.path), Width: entry.width, Height: entry.height, FrameRate: entry.frameRate, AIGC: entry.aigc}
+		seg.Source = &renderSource{ResourceID: resourceID, Clip: seg.Clip, Path: entry.path, Ext: filepath.Ext(entry.path), Width: entry.width, Height: entry.height, DurationMs: entry.durationMs, FrameRate: entry.frameRate, AIGC: entry.aigc}
 	}
 	return tmpDir, cleanup, nil
 }

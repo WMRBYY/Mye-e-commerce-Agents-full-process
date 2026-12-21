@@ -61,12 +61,21 @@ func executeProtocolCreateRequest(ctx context.Context, input canvasGenerationInp
 		body["modalities"] = []string{"text"}
 		input.StreamText = true
 	}
+	var injectedThinking []string
 	if !applyQianwenDetailThinking(body, input, wire) && !applyQianwenViralThinking(body, input, wire) {
-		applyTextThinking(body, input, wire)
+		if fields := applyEcommerceRecognitionThinking(body, input, wire); len(fields) > 0 {
+			injectedThinking = fields
+		} else {
+			applyTextThinking(body, input, wire)
+		}
 	}
 	spec.Body = body
 	if !input.StreamText {
 		data, err := executeProtocolRequest(ctx, input.Config, spec)
+		if err != nil && len(injectedThinking) > 0 && isThinkingParamRejectedError(err) && stripInjectedThinkingFields(body, injectedThinking) {
+			spec.Body = body
+			data, err = executeProtocolRequest(ctx, input.Config, spec)
+		}
 		return data, nil, err
 	}
 	body["stream"] = true
@@ -80,6 +89,14 @@ func executeProtocolCreateRequest(ctx context.Context, input canvasGenerationInp
 		parser.emitReasoning = input.OnReasoningDelta
 		return parser
 	})
+	if err != nil && len(injectedThinking) > 0 && isThinkingParamRejectedError(err) && stripInjectedThinkingFields(body, injectedThinking) {
+		spec.Body = body
+		data, mimeType, parser, err = executeTextWireStream(ctx, input.Config, spec, body, wire, func() *streamingAgentParser {
+			parser := newStreamingAgentParser(wire, input.OnTextDelta)
+			parser.emitReasoning = input.OnReasoningDelta
+			return parser
+		})
+	}
 	if err != nil || !strings.Contains(strings.ToLower(mimeType), "event-stream") {
 		return data, nil, err
 	}
@@ -124,9 +141,9 @@ func applyQianwenViralThinking(body map[string]interface{}, input canvasGenerati
 	source, stage := metadataString(input.Metadata, "source"), metadataString(input.Metadata, "stage")
 	script := source == "viral-script" && stage == "planning"
 	hotVideo := source == sceneHotAnalysis && stage == "video" && len(input.ReferenceVideos) > 0 && qwenOmniChatVideo(input.Config)
-	structure := source == "video-replication" && stage == "structure" && input.Config.Model == "qwen3.8-omni-flash"
+	replicationOmni := source == "video-replication" && (stage == "structure" || stage == "vision" || stage == "asr" || stage == "profile") && input.Config.Model == "qwen3.8-omni-flash"
 	if wire != protocol.TextWireChatCompletion ||
-		(!script && !hotVideo && !structure) ||
+		(!script && !hotVideo && !replicationOmni) ||
 		input.TextOptions.ThinkingLevel != ThinkingLevelOff ||
 		(input.Config.CapabilityConfig != nil && input.Config.CapabilityConfig.Text != nil && input.Config.CapabilityConfig.Text.Thinking != nil) {
 		return false
@@ -144,6 +161,35 @@ func applyQianwenViralThinking(body map[string]interface{}, input canvasGenerati
 		return true
 	default:
 		return false
+	}
+}
+
+// applyEcommerceRecognitionThinking disables reasoning overhead for structured
+// ecommerce product/reference recognition on default-thinking chat gateways.
+// Returns injected field names so callers can strip and retry once on HTTP 400.
+func applyEcommerceRecognitionThinking(body map[string]interface{}, input canvasGenerationInput, wire string) []string {
+	stage := metadataString(input.Metadata, "stage")
+	lockedPlanning, _ := input.Metadata["ecommerceReferenceLockedPlanning"].(bool)
+	if wire != protocol.TextWireChatCompletion ||
+		metadataString(input.Metadata, "source") != "ecommerce-agent" ||
+		(stage != ecommercePackageRecognitionStage && !(stage == "planning" && lockedPlanning)) ||
+		(input.TextOptions.ThinkingLevel != "" && input.TextOptions.ThinkingLevel != ThinkingLevelOff && input.TextOptions.ThinkingLevel != ThinkingIntentAuto) ||
+		(input.Config.CapabilityConfig != nil && input.Config.CapabilityConfig.Text != nil && input.Config.CapabilityConfig.Text.Thinking != nil) {
+		return nil
+	}
+	modelName := strings.ToLower(strings.TrimSpace(input.Config.Model))
+	switch {
+	case strings.Contains(modelName, "qwen3.8-omni") || strings.Contains(modelName, "qwen-omni"):
+		body["reasoning_effort"] = "none"
+		return []string{"reasoning_effort"}
+	case strings.Contains(modelName, "qwen3") || strings.Contains(modelName, "qvq"):
+		body["enable_thinking"] = false
+		return []string{"enable_thinking"}
+	case strings.Contains(modelName, "deepseek-v4") || strings.Contains(modelName, "deepseek-v3") || strings.Contains(modelName, "deepseek-r1") || strings.Contains(modelName, "deepseek-chat"):
+		body["thinking"] = map[string]interface{}{"type": "disabled"}
+		return []string{"thinking"}
+	default:
+		return nil
 	}
 }
 
@@ -200,11 +246,19 @@ func runChatCompletionsTextTask(ctx context.Context, input canvasGenerationInput
 		body["modalities"] = []string{"text"}
 		input.StreamText = true
 	}
+	var injectedThinking []string
 	if !applyQianwenDetailThinking(body, input, protocol.TextWireChatCompletion) && !applyQianwenViralThinking(body, input, protocol.TextWireChatCompletion) {
-		applyTextThinking(body, input, "chat-completion")
+		if fields := applyEcommerceRecognitionThinking(body, input, protocol.TextWireChatCompletion); len(fields) > 0 {
+			injectedThinking = fields
+		} else {
+			applyTextThinking(body, input, "chat-completion")
+		}
 	}
 	applyTextOutputLimit(body, input.MaxOutputTokens, "max_tokens")
 	result, err := requestTextProvider(ctx, input.Config, "/chat/completions", body, "chat-completion", input.StreamText, input.OnTextDelta)
+	if err != nil && len(injectedThinking) > 0 && isThinkingParamRejectedError(err) && stripInjectedThinkingFields(body, injectedThinking) {
+		result, err = requestTextProvider(ctx, input.Config, "/chat/completions", body, "chat-completion", input.StreamText, input.OnTextDelta)
+	}
 	if err != nil {
 		return nil, err
 	}

@@ -407,7 +407,11 @@ func publicTaskInputJSON(raw string) string {
 			public["config"] = safe
 		}
 	}
-	for _, reference := range publicWorkbenchReferences(nil, input) {
+	referenceLimit := 20
+	if metadata, ok := input["metadata"].(map[string]any); ok && stringValue(metadata["source"]) == "ecommerce-agent" && stringValue(metadata["stage"]) == ecommercePackageRecognitionStage {
+		referenceLimit = 24
+	}
+	for _, reference := range publicWorkbenchReferencesLimit(nil, input, referenceLimit) {
 		key := "referenceImages"
 		switch reference["kind"] {
 		case "video":
@@ -588,9 +592,16 @@ func workbenchBoolean(value any) (bool, bool) {
 }
 
 func publicWorkbenchReferences(snapshotReferences any, input map[string]any) []map[string]any {
-	result := make([]map[string]any, 0, 20)
+	return publicWorkbenchReferencesLimit(snapshotReferences, input, 20)
+}
+
+func publicWorkbenchReferencesLimit(snapshotReferences any, input map[string]any, limit int) []map[string]any {
+	if limit <= 0 {
+		limit = 20
+	}
+	result := make([]map[string]any, 0, limit)
 	appendReference := func(value map[string]any, fallbackKind string) {
-		if len(result) >= 20 {
+		if len(result) >= limit {
 			return
 		}
 		resourceID := strings.TrimSpace(stringValue(value["resourceId"]))

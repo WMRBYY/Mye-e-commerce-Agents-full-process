@@ -6,7 +6,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mattn/go-sqlite3"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 	"yingce/backend/internal/model"
@@ -68,19 +67,6 @@ func (r *Repository) ResourcesForTransfer(userID string, ids []string, internal 
 		}
 	}
 	sort.Strings(ordered)
-	// A concurrent thumbnail write can invalidate SQLite's read snapshot.
-	// Retry the entire rolled-back transaction with a fresh result slice.
-	for attempt := 0; ; attempt++ {
-		rows, err := r.transferResourceBatch(userID, ordered, internal)
-		var busy sqlite3.Error
-		if err == nil || attempt >= 5 || r.Dialect() != "sqlite" || !errors.As(err, &busy) || (busy.Code != sqlite3.ErrBusy && busy.Code != sqlite3.ErrLocked) {
-			return rows, err
-		}
-		time.Sleep(time.Duration(20*(1<<attempt)) * time.Millisecond)
-	}
-}
-
-func (r *Repository) transferResourceBatch(userID string, ordered []string, internal bool) ([]model.Resource, error) {
 	resources := []model.Resource{}
 	err := r.db.Transaction(func(tx *gorm.DB) error {
 		// 分块限制 SQL 参数数量，查询次数随批次数增长，不随单个文件增长。

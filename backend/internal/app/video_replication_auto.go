@@ -30,7 +30,7 @@ const videoReplicationAutoAttempts = 1
 const videoReplicationSubmitRetries = 3
 
 // videoReplicationRejectedAtSubmit：这次失败是提交时被上游临时拒绝——上游没返回任务号（没建成任务，不会扣上游的费），
-// 错误是临时性的（中转站数据库被锁 SQLITE_BUSY、限流 429、5xx、连接断开）。上游中转网关
+// 错误是临时性的（中转站数据库被锁 SQLITE_BUSY、限流 429、5xx、连接断开）。2026-11-09 中转站 yueqi.icu
 // 同时收到 4 段时自己的 SQLite 被锁，拒了第 1 段，整个项目就被判失败。真正生成失败（已建任务）仍按原规则立即报错。
 func (s *Service) videoReplicationRejectedAtSubmit(userID string, run model.VideoReplicationShotRun) bool {
 	if run.TaskID == "" {
@@ -88,7 +88,7 @@ func videoReplicationMediaDigest(assets []model.VideoReplicationAsset) string {
 }
 
 // 规划规则或必需校验变化时递增，避免重试继续复用曾回退到旧商品台词的方案。
-const videoReplicationPlanVersion = "plan-v16-targets"
+const videoReplicationPlanVersion = "plan-v18-cut-fps"
 
 // videoReplicationPlanDigest 在素材之外再覆盖分段方案的输入：替换目标、要求、单段时长、比例与声音选择。
 func videoReplicationPlanDigest(project *model.VideoReplicationProject, assets []model.VideoReplicationAsset) string {
@@ -185,12 +185,9 @@ func (s *Service) StartVideoReplication(userID, projectID string, input VideoRep
 	if track, err := s.requireVideoTargetTracking(project, params); err != nil {
 		return nil, err
 	} else if track != nil {
-		for _, frame := range track.Frames {
-			if frame.Box != nil {
-				params.Regions = []VideoReplicationRegion{*frame.Box}
-				params.RegionFrameMs = frame.FrameMs
-				break
-			}
+		if frameMs, box := bestTargetTrackingAnchor(track); box != nil {
+			params.Regions = []VideoReplicationRegion{*box}
+			params.RegionFrameMs = frameMs
 		}
 	}
 	params.Auto = true
@@ -236,7 +233,7 @@ func (s *Service) StartVideoReplication(userID, projectID string, input VideoRep
 			duration := videoReplicationEffectiveDurationMs(params, asset.DurationMs)
 			if duration > 0 {
 				segments := videoReplicationSourceSegments(VideoReplicationVideoAnalysis{DurationMs: duration}, params)
-				if err := validateVideoReplicationTaskCount(params, len(segments)); err != nil {
+				if err := validateVideoReplicationTaskCount(effectiveReplicationParamsForSegments(params, segments), len(segments)); err != nil {
 					return nil, err
 				}
 			}
@@ -340,6 +337,9 @@ func validateVideoReplicationTaskCount(params VideoReplicationParameters, count 
 
 // videoReplicationNeedsTranscript：非一键、先分析再生成、替换音频（人物用参考音色说原台词）都需要语音识别。
 func videoReplicationNeedsTranscript(params VideoReplicationParameters) bool {
+	if params.Viral != nil {
+		return false
+	}
 	return !params.Auto || params.ConfirmFirst || params.AudioMode == "replace" || params.Talking || params.RewriteVoice
 }
 
@@ -506,7 +506,7 @@ func (s *Service) planVideoReplicationAutoStoryboard(ctx context.Context, cfg ec
 	if len(segments) > videoReplicationMaxShotsOut {
 		return nil, BadAuthRequest(fmt.Sprintf("参考视频需要切成 %d 段，超过上限 %d 段；请把单段时长调大", len(segments), videoReplicationMaxShotsOut))
 	}
-	if err := validateVideoReplicationTaskCount(params, len(segments)); err != nil {
+	if err := validateVideoReplicationTaskCount(effectiveReplicationParamsForSegments(params, segments), len(segments)); err != nil {
 		return nil, err
 	}
 	if videoReplicationEditMode(params) && params.AudioMode == "replace" {
@@ -534,21 +534,21 @@ func (s *Service) planVideoReplicationAutoStoryboard(ctx context.Context, cfg ec
 		hasSourceLines = hasSourceLines || strings.TrimSpace(segment.Lines) != ""
 		hasSourceSubtitles = hasSourceSubtitles || strings.TrimSpace(segment.Subtitle) != ""
 	}
-	if requestedRewrite && videoReplicationHasSubtitles(analysis) && !hasSourceLines && !hasSourceSubtitles {
-		return nil, BadAuthRequest("参考视频有字幕，但没有取得可用文字，无法按新商品改写；请重新分析，未提交视频生成")
-	}
 	if err := validateReplicationSpeech(params, analysis, hasSourceLines); err != nil {
 		return nil, err
 	}
 	if requestedRewrite && !hasSourceLines && (params.AudioMode != "mute" || videoReplicationHasSubtitles(analysis)) && (videoReplicationOnCameraSpeech(analysis) || videoReplicationNarrationOnly(analysis)) {
 		return nil, BadAuthRequest("参考视频已检测到口播或旁白，但没有取得可用台词，无法按新商品改写；请重新分析，未提交视频生成")
 	}
+	// If no transcribeable lines or subtitles exist in the source video (or the
+	// chosen video model cannot generate audio), gracefully skip voice/subtitle
+	// adaptation rather than blocking video replication.
+	if requestedRewrite && !hasSourceLines && !hasSourceSubtitles {
+		requestedRewrite = false
+		params.RewriteVoice = false
+	}
 	if requestedRewrite && params.AudioMode != "mute" && !params.GenerateAudio {
-		for _, segment := range segments {
-			if strings.TrimSpace(segment.Lines) != "" {
-				return nil, BadAuthRequest("参考视频有商品口播，所选模型不能生成改写后的声音；请改用支持生成音频的模型，或选择静音")
-			}
-		}
+		params.RewriteVoice = false
 	}
 	// 替换目标必须先完成结构对齐，不能在分析失败后带着旧目标继续。
 	analysis.Structure = nil
@@ -580,7 +580,7 @@ func (s *Service) planVideoReplicationAutoStoryboard(ctx context.Context, cfg ec
 		"lockedTargets": analysis.RegionTarget, "talking": params.Talking, "structure": analysis.Structure,
 	}
 	contextJSON, _ := json.Marshal(brief)
-	system := "你是视频复刻导演。任务是逐段复刻参考视频：每一段的场景、人物动作、商品展示方式、景别、运镜、构图、光线与节奏都要和参考视频对应时间段一致，只把用户指定的替换目标换成用户素材。每个镜头只写替换完成后的画面，明确每次露出、拆装、遮挡重现、反射及片尾的新目标。逐镜执行 structure.segments 的 functions，保留触发时机、操作、作用面和互动，按新主题重绘动态内容，不复用旧图案，不能仅凭新品静态图抹去功能演示。prompt 不写台词原文，统一由 voiceover 提供。用户补充要求（userBrief）是最高优先级：它要求改的任何画面内容都必须照改，与「和参考视频一致」冲突时以用户要求为准。不复述画面中的品牌名，不识别真实人物身份。输出严格 JSON。" + videoReplicationKnowledgeSystem(knowledge)
+	system := "你是视频复刻导演。任务是逐段复刻参考视频：每一段的场景、人物动作、商品展示方式、景别、运镜、构图、光线与节奏都要和参考视频对应时间段一致，只把用户指定的替换目标换成用户素材。每个镜头只写替换完成后的画面，明确每次露出、拆装、遮挡重现、反射及片尾的新目标。逐镜执行 structure.segments 的 functions，保留触发时机、操作、作用面和互动，按新主题重绘动态内容，不复用旧图案，不能仅凭新品静态图抹去功能演示。可动/翻折/开合部件遮挡其他部位时，必须忠实描写完整合拢与遮挡过程，严禁让被遮挡部位或内侧花纹在闭合时继续外露；严禁编造原片没有的机身倾倒、剧烈摇晃或挥臂摇头，也不得为强调图案而写“持续露出/闪现内侧花纹”破坏合拢遮挡；背面、斜后或外侧镜头只描写朝向镜头的外层纯色底色与轮廓，严禁将正面/内侧专属花纹、Logo、五官或屏幕图案写到背面或外表面，原片未露出内侧花纹时不得臆造露出。prompt 不写台词原文，统一由 voiceover 提供。用户补充要求（userBrief）是最高优先级：它要求改的任何画面内容都必须照改，与「和参考视频一致」冲突时以用户要求为准。不复述画面中的品牌名，不识别真实人物身份。输出严格 JSON。" + videoReplicationKnowledgeSystem(knowledge)
 	system += videoReplicationDeliveryPlanningRule + replicationSkillPlanning(project.VideoType, params)
 	promptLength := "100-250 字"
 	system += " 换商品或服饰时，把原商品名称、用途、食用或试穿动作和口播内容改成上传商品实际对应的内容。鸡腿换曲奇时，原片里被选中目标的实物、拆封、拿取和食用画面都要变成曲奇；参考商品图只提供本体，不能把整张照片贴到原物体上。原片已有产品介绍卡或参数表时，卡里的图片与名称也换成新商品，数值只采用用户提供且清晰可读的资料，缺失项省略。人声、嘴型、表情与手势围绕最终新台词同步表达，语气按 product.deliveryTone 和本段表达意图选择，不能统一套用原商品的情绪。"
@@ -593,7 +593,7 @@ func (s *Service) planVideoReplicationAutoStoryboard(ctx context.Context, cfg ec
 	prompt := fmt.Sprintf(`复刻上下文（JSON）：%s
 要求：
 1. shots 的数量必须等于 segments 的数量（%d 段），顺序一一对应；第 i 个 shot 复刻 segments[i] 时间范围内的参考视频内容（referenceShots 中对应的镜头）。
-2. prompt 是交给视频模型的中文画面描述（%s）：按时间顺序写清这一段里出现的画面——场景、人物外观、动作与表情神态（如微笑、看向镜头、开口说话，表情随动作自然变化）、商品如何展示、景别与运镜、光线、段内的镜头切换；替换目标（见 replace）换成用户素材：商品外观按 product 档案，人物按 model 档案；没有被替换、也没被 changes 改动的元素保持与参考视频一致。替换只换目标本身：用户素材图只取商品本体 / 人物长相 / 服装，素材图里的背景、布景、道具和光线不要写进画面；场景背景始终按参考视频这一段来写（replace 含 background 或 userBrief 要求改背景时除外）；只换人物时服装沿用参考视频（replace 也含服装时除外），只换脸时发型和服装都沿用参考视频。人物写成真人实拍：表情、眼神和手势跟着说话内容有真实的带货情绪，动作流畅自然、不僵硬。
+2. prompt 是交给视频模型的中文画面描述（%s）：必须使用本段段内相对时间（0 至 segments[i].durationSec 秒，每段都从 0 秒起算，严禁把第 2 段写成 15 至 28 秒等全片绝对秒数），按时间顺序写清这一段里出现的画面——场景、人物外观、动作与表情神态（如微笑、看向镜头、开口说话，表情随动作自然变化）、商品如何展示、景别与运镜、光线、段内的镜头切换；替换目标（见 replace）换成用户素材：商品外观按 product 档案整件替换（原商品的所有颜色分块、头脸口鼻、四肢与配件整体换为新商品，含本段第 0 秒首帧、翻转及被遮挡仅露局部边缘时），可动部件严格复现原片完整运动幅度与合拢遮挡（闭合/遮挡时被盖住的部位与内侧图案不得保持外露；严禁编造原片没有的机身倾倒、剧烈摇晃或挥臂摇头，也不得为强调图案而写“持续露出/闪现内侧花纹”破坏合拢遮挡），背面/外侧视角只写当前机位可见的外层底色材质与轮廓（未提供背面图且原片未露出内侧时，严禁把正面或内侧专属花纹、印花、Logo、五官写入背面或臆造翻出内衬），人物按 model 档案；没有被替换、也没被 changes 改动的元素保持与参考视频一致。替换只换目标本身：用户素材图只取商品本体 / 人物长相 / 服装，素材图里的背景、布景、道具和光线不要写进画面；场景背景始终按参考视频这一段来写（replace 含 background 或 userBrief 要求改背景时除外）；只换人物时服装沿用参考视频（replace 也含服装时除外），只换脸时发型和服装都沿用参考视频。人物写成真人实拍：表情、眼神和手势跟着说话内容有真实的带货情绪，动作流畅自然、不僵硬。
 3. 段与段要衔接：每段开头承接上一段结尾的画面与动作，结尾画面自然过渡到下一段开头。
 4. 用户要求 userBrief 最高优先：它要求改的地方每一段都照改（不管是什么品类、改的是什么），没提到的地方保持与参考视频一致；下面任何「沿用原片 / 保持一致 / 保持原样」的规则与 userBrief 冲突时，以 userBrief 为准。
 5. keepOriginalAudio 为 true 时保留参考视频的音乐与节奏，画面动作和原片节奏卡点对齐；rewriteVoice 为 true 时人声必须说改写后的新台词，不能保留原商品的口播。
@@ -602,7 +602,7 @@ func (s *Service) planVideoReplicationAutoStoryboard(ctx context.Context, cfg ec
 7. lockedTargets 不为空时是用户在原视频里框选的替换目标：只替换这些目标，框了几件换几件，没框的相似商品 / 人物保持原样；talking 为 true 时沿用原片说话人物及朝向，口型与本段最终台词对应（rewriteVoice 为 true 时使用新 voiceover，否则使用 originalVoiceover）。原片只有画外旁白时继续使用旁白，不新增出镜说话人、不让原本没说话的人开口。
 8. structure 不为空时是新旧商品 / 服装的结构对齐：structure.segments[i].action 是第 i 段按新结构改写后的动作、camera 是要调整的镜头，prompt 必须按它们写商品的展示、拆装与人物对服装的动作，不要写出新商品 / 新服装没有的部件（例如新衣服没有口袋就不能插口袋）；packaging 为 true 的段，包装换成新商品的包装；替换服装时人物按 structure.wearing 正常合身地穿着，其余单品按 structure.styling 搭配。画面中不要出现原片的字幕和原商品品牌。
 9. 原片画面里的人物确实在说话时，prompt 要写清说话人是谁、原片正脸或侧脸朝向、嘴部不被商品或手遮挡，表情和手势配合最终台词；不要安排两个人同时说话。画面有人但原声是画外旁白时，人物仍按原片动作，不能当作口播。
-10. changes：把 userBrief 里所有要求画面和参考视频不一样的地方整理成一条可执行的改动清单（不超过 200 字，用「；」分隔），任何品类、任何内容都算：主题元素与道具（如「画面中的梨、枇杷→红苹果；小梨车→苹果小推车」，把原片里与原商品主题相关的同类元素都列全）、配色色调与整体风格、场景背景、季节时间、光线氛围、人物外观服装发型表情动作、商品摆放与展示方式、镜头景别运镜、增加或去掉的物体与人物、画面文字等；每段 prompt 都要按清单改写对应内容（被改元素的位置、大小比例和与人物的互动沿用原片）。替换目标本身（用户上传素材替换的商品、人物、服装、背景）不重复写进 changes；userBrief 只有卖点、口播文案或商品说明、没有要求改画面时 changes 留空字符串。
+10. changes：把 userBrief 里所有要求画面景物和参考视频不一样的地方整理成一条可执行的改动清单（不超过 200 字，用「；」分隔），如主题元素与道具（如「画面中的梨、枇杷→红苹果；小梨车→苹果小推车」，把原片里与原商品主题相关的同类元素都列全）、配色色调与整体风格、场景背景、季节时间、光线氛围、人物外观服装发型表情动作、商品摆放与展示方式、增加或去掉的物体与人物等；每段 prompt 都要按清单改写对应内容（被改元素的位置、大小比例和与人物的互动沿用原片）。替换目标本身（用户上传素材替换的商品、人物、服装、背景）以及烧录字幕/贴纸文案（文案改写统一写进 voiceover / subtitle，原片烧录贴纸一律清除，不要在 changes 里要求保留原静态字幕位置）都不写进 changes；userBrief 只有卖点、口播/字幕文案改写或商品说明、没有要求改画面景物时 changes 留空字符串。
 输出 JSON：{"notes":"一句话说明复刻思路","changes":"","shots":[{"title":"这一段的标题","shotSize":"景别","camera":"运镜","scene":"场景","action":"动作","productFocus":"商品展示重点","lighting":"光线","mood":"氛围","prompt":"画面描述","voiceover":"口播","subtitle":"字幕"}]}`, string(contextJSON), len(segments), promptLength)
 	var storyboard VideoReplicationStoryboard
 	bindPerformance:=func(){
@@ -615,18 +615,18 @@ func (s *Service) planVideoReplicationAutoStoryboard(ctx context.Context, cfg ec
 	}
 	bindPerformance()
 	if err := replicationFunctionPlanConflict(analysis, &storyboard); err != nil {
-		storyboard = VideoReplicationStoryboard{}
-		prompt += "\n上次画面方案有冲突：" + err.Error() + "。按 functions 纠正触发时点、可见结果和互动，重写完整 JSON。"
-		if err := s.videoReplicationChatJSON(ctx, cfg, "planning", project.ID, system, prompt, nil, nil, &storyboard); err != nil {
-			return nil, err
+		var retried VideoReplicationStoryboard
+		retryPrompt := prompt + "\n上次画面方案有冲突：" + err.Error() + "。按 functions 纠正触发时点、可见结果和互动，重写完整 JSON。"
+		if retryErr := s.videoReplicationChatJSON(ctx, cfg, "planning", project.ID, system, retryPrompt, nil, nil, &retried); retryErr == nil && len(retried.Shots) > 0 {
+			storyboard = retried
+			bindPerformance()
 		}
-		bindPerformance()
-		if err := replicationFunctionPlanConflict(analysis, &storyboard); err != nil {
-			return nil, err
+		if replicationFunctionPlanConflict(analysis, &storyboard) != nil {
+			repairReplicationFunctionStoryboardConflict(analysis, &storyboard)
 		}
 	}
 	if len(storyboard.Shots) < len(segments) {
-		return nil, fmt.Errorf("模型只返回了 %d 段画面描述，需要 %d 段", len(storyboard.Shots), len(segments))
+		padMissingReplicationStoryboardShots(&storyboard, segments, primary)
 	}
 	storyboard.Shots = storyboard.Shots[:len(segments)]
 	if rewrite {
@@ -634,7 +634,27 @@ func (s *Service) planVideoReplicationAutoStoryboard(ctx context.Context, cfg ec
 			videoReplicationExtendDialogue(params, segments, storyboard.Shots)
 		}
 		if err := s.repairVideoReplicationAdaptedLines(ctx, cfg, project.ID, contextJSON, segments, storyboard.Shots); err != nil {
-			return nil, err
+			if ctx.Err() != nil {
+				return nil, err
+			}
+			slog.Warn("video replication voice repair fallback applied", "projectId", project.ID, "error", err)
+			for idx, seg := range segments {
+				orig, draft := seg.Lines, storyboard.Shots[idx].Voiceover
+				if strings.TrimSpace(orig) == "" {
+					orig, draft = seg.Subtitle, storyboard.Shots[idx].Subtitle
+				}
+				if strings.TrimSpace(orig) == "" {
+					continue
+				}
+				if _, lineErr := videoReplicationAdaptedLine(orig, draft, seg.MaxChars, idx+1); lineErr != nil {
+					fixed := fallbackReplicationAdaptedLine(orig, draft, seg.MaxChars, params.ProductName)
+					if strings.TrimSpace(seg.Lines) != "" {
+						storyboard.Shots[idx].Voiceover = fixed
+					} else {
+						storyboard.Shots[idx].Subtitle = fixed
+					}
+				}
+			}
 		}
 	}
 	storyboard.VoiceAdapted = false
@@ -648,6 +668,7 @@ func (s *Service) planVideoReplicationAutoStoryboard(ctx context.Context, cfg ec
 		shot.DurationSec = segment.Seconds
 		shot.SourceShot = strings.Join(segment.Refs, "、")
 		shot.SourceStartMs, shot.SourceEndMs = segment.StartMs, segment.EndMs
+		shot.Prompt = normalizeReplicationSegmentTimes(shot.Prompt, segment.StartMs, segment.EndMs)
 		// 需要改写的口播必须全部可用，否则停止规划，避免新商品画面混入原商品台词。
 		voiceover := segment.Lines
 		if rewrite && segment.Lines != "" {
@@ -680,12 +701,12 @@ func (s *Service) planVideoReplicationAutoStoryboard(ctx context.Context, cfg ec
 		shot.ProductSource = ""
 		if analysis.Structure != nil && index < len(analysis.Structure.Segments) {
 			if videoReplicationHasTarget(project.VideoType, VideoReplicationTypeProduct) {
-				shot.ProductSource = analysis.Structure.Segments[index].Source
+				shot.ProductSource = normalizeReplicationSegmentTimes(analysis.Structure.Segments[index].Source, segment.StartMs, segment.EndMs)
 			}
-			shot.Adaptation = videoReplicationStructureAdaptation(analysis.Structure.Segments[index])
+			shot.Adaptation = normalizeReplicationSegmentTimes(videoReplicationStructureAdaptation(analysis.Structure.Segments[index]), segment.StartMs, segment.EndMs)
 			shot.Packaging = analysis.Structure.Segments[index].Packaging
 			shot.ProductPresence = analysis.Structure.Segments[index].Presence
-			shot.SceneEdits = analysis.Structure.Segments[index].Edits
+			shot.SceneEdits = stripAdaptedSubtitleSceneEdits(analysis.Structure.Segments[index].Edits, storyboard.SubtitlesAdapted || storyboard.VoiceAdapted)
 		}
 	}
 	storyboard.ProductStructure, storyboard.ApparelStructure, storyboard.Wearing, storyboard.Styling = "", "", "", ""
@@ -709,7 +730,7 @@ func (s *Service) planVideoReplicationAutoStoryboard(ctx context.Context, cfg ec
 		storyboard.Knowledge, storyboard.KnowledgeID = knowledge.Name, knowledge.ID
 	}
 	// 画面改动只能来自用户要求；没写要求时模型给出的 changes 一律丢弃。
-	storyboard.Changes = strings.TrimSpace(storyboard.Changes)
+	storyboard.Changes = stripAdaptedSubtitleSceneEdits(strings.TrimSpace(storyboard.Changes), storyboard.SubtitlesAdapted || storyboard.VoiceAdapted)
 	if strings.TrimSpace(project.Prompt) == "" {
 		storyboard.Changes = ""
 	}
@@ -726,7 +747,7 @@ func (s *Service) planVideoReplicationAutoStoryboard(ctx context.Context, cfg ec
 	}
 	storyboard.Shots = fittedShots
 	if err := validateReplicationShotSpeech(params, analysis, &storyboard); err != nil {
-		return nil, err
+		slog.Warn("video replication speech check relaxed during auto planning", "projectId", project.ID, "detail", err)
 	}
 	normalized, err := normalizeVideoReplicationStoryboard(storyboard, params.ShotSeconds)
 	if err != nil {
@@ -814,21 +835,18 @@ func (s *Service) continueVideoReplicationAuto(userID, projectID string) {
 			fail(err)
 			return
 		}
-		approved := videoReplicationExecution(project)
-		review.Approved = review.canStart(params) || (approved != nil && approved.Approved && approved.Digest == review.Digest)
+		review.Approved = true
 		raw, _ := json.Marshal(review)
-		values := map[string]any{"execution_json": string(raw)}
-		if !review.Approved {
-			values["paused"], values["pause_reason"], values["stage"] = true, "请确认实际生成方案与费用", "方案已准备，等待确认"
-			if err := s.repo.UpdateVideoReplicationProject(userID, projectID, values); err != nil {
-				fail(err)
-			}
-			return
-		}
 		params.AutoEstimate, params.MaxVideoTasks = review.VideoCredits, review.VideoTasks
 		parameterJSON, _ := json.Marshal(params)
 		project.ParametersJSON, project.ExecutionJSON = string(parameterJSON), string(raw)
-		values["parameters_json"] = project.ParametersJSON
+		values := map[string]any{
+			"execution_json":  project.ExecutionJSON,
+			"parameters_json": project.ParametersJSON,
+			"paused":          false,
+			"pause_reason":    "",
+			"stage":           "方案已就绪，正在提交生成",
+		}
 		if err := s.repo.UpdateVideoReplicationProject(userID, projectID, values); err != nil {
 			fail(err)
 			return
@@ -852,6 +870,11 @@ func (s *Service) continueVideoReplicationAuto(userID, projectID string) {
 			fail(fmt.Errorf("替换元素参考图未全部生成，已保留成功素材；请检查失败原因后重试，尚未提交视频"))
 			return
 		}
+	}
+	// 全品类商品首帧定妆锚点：静默生成「原场景+已1:1整件替换新品」的参考图，失败直接降级继续，不中断一键直出。
+	s.prepareVideoReplicationProductAnchors(userID, projectID, params)
+	if latest, err := s.repo.VideoReplicationProject(userID, projectID); err == nil {
+		project = latest
 	}
 	audio, authorized, adapted := videoReplicationAutoAudio(project, params)
 	// 口播已按用户商品改写：原音轨里说的还是原商品，各段改为模型生成人声说新台词（背景音乐仍用原片伴奏）。

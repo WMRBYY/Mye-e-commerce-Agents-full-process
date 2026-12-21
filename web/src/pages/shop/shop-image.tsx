@@ -101,13 +101,12 @@ function ShopCard({
     const reduced = useReducedMotion();
     return (
         <motion.article
-            layout={!reduced}
             className="si-card"
             data-status={item.status}
-            initial={reduced ? false : { opacity: 0, y: 10, scale: 0.97 }}
+            initial={reduced ? false : { opacity: 0, y: 8, scale: 0.98 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, scale: 0.94 }}
-            transition={{ delay: Math.min(index, 12) * 0.025, duration: 0.32, ease: [0.22, 1, 0.36, 1] }}
+            exit={{ opacity: 0, scale: 0.95 }}
+            transition={{ delay: Math.min(index, 6) * 0.015, duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
         >
             <div
                 className="si-thumb"

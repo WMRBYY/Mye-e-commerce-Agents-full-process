@@ -9,7 +9,7 @@ import { Select } from "@/components/ui/base/select";
 import { ReferencePromptTextarea } from "@/components/ui/reference-prompt-textarea";
 import { resourceFileUrl } from "@/services/api/resources";
 import type { StudioCatalog } from "@/services/api/studio-catalog";
-import type { ViralInsight, ViralPlanOptions, ViralProductClarity, ViralProductEntryPace, ViralScript, ViralStudioStory, ViralStudioTimingPlan, ViralWebResearch } from "@/services/api/viral-plan";
+import type { ViralInsight, ViralPlanOptions, ViralProductClarity, ViralScript, ViralStudioStory } from "@/services/api/viral-plan";
 import type { EcommerceVideoState } from "@/pages/ecommerce/video/use-ecommerce-video";
 import type { ViralPlan } from "@/pages/ecommerce/video/use-viral-plan";
 import { formatClock } from "@/pages/ecommerce/video/video-editors";
@@ -20,7 +20,6 @@ import {
     VIRAL_LANGUAGES,
     VIRAL_MAX_ANSWERS,
     VIRAL_VIDEO_STYLES,
-    normalizeViralProductEntryPace,
     parseStoryNote,
     storyNote,
     parseViralScriptEdit,
@@ -38,6 +37,7 @@ import { ScriptCreativeDirection } from "./script-creative-direction";
 import { applyStudioChoicePrompt, studioChoiceTags } from "./script-studio-prompt";
 
 import { StudioAssetTasks } from "./script-studio-asset-tasks";
+import { ScriptStoryWorkbench, StoryCreativeSettingsFields, type StorySubStage } from "./script-story-workbench";
 
 const StudioAssetsPanel = lazy(() => import("./script-studio-assets"));
 const studioSteps = ["看懂商品", "写剧情", "生成资产", "分镜脚本"] as const;
@@ -359,13 +359,6 @@ function ProductCard({ p, insight, format }: { p: ViralPlan; insight: ViralInsig
     );
 }
 
-const PRODUCT_ENTRY_PACES: readonly { value: ViralProductEntryPace; label: string; hint: string }[] = [
-    { value: "", label: "AI 推荐", hint: "按爆款趋势与时长自动判定" },
-    { value: "early", label: "前段快出 0–5s", hint: "先钩子停滑，5 秒内快速露品" },
-    { value: "mid", label: "中段破局 6–15s", hint: "前 3 秒纯冲突/抽象，6–15 秒登场" },
-    { value: "late", label: "后段反转 15s+", hint: "前段铺足悬念，后段高光反转露品" },
-];
-
 function RecognizeResult({ p, format, webSearchReady, guided = false, studioCatalog }: { p: ViralPlan; format: ScriptFormat; webSearchReady: boolean; guided?: boolean; studioCatalog?: StudioCatalog }) {
     const [platformOpen, setPlatformOpen] = useState(false);
     const materials = p.analysis?.materials || [];
@@ -402,12 +395,8 @@ function RecognizeResult({ p, format, webSearchReady, guided = false, studioCata
                                     onClick={() => {
                                         const previous = p.options.studioChoices;
                                         const nextChoices = { ...previous, [tag.key]: undefined };
-                                        if (tag.key === "template" || tag.key === "creative" || tag.key === "skill") {
-                                            const supplement = applyStudioChoicePrompt(p.options.supplement, previous, nextChoices, studioCatalog, tag.key);
-                                            p.patch({ studioChoices: nextChoices, supplement });
-                                        } else {
-                                            p.patch({ studioChoices: nextChoices });
-                                        }
+                                        const supplement = applyStudioChoicePrompt(p.options.supplement, previous, nextChoices, studioCatalog, tag.key);
+                                        p.patch({ studioChoices: nextChoices, supplement });
                                     }}
                                 >
                                     <X className="size-3" aria-hidden />
@@ -462,6 +451,7 @@ function RecognizeResult({ p, format, webSearchReady, guided = false, studioCata
             </section>
             <ReferenceVideoAnalysis p={p} />
             <ScriptCreativeDirection p={p} />
+            {(guided || format.id === DRAMA_COMMERCE_FORMAT) && <StoryCreativeSettingsFields p={p} compact />}
             <section>
                 <h4>写法设定</h4>
                 <div className="ss-setting-grid">
@@ -584,62 +574,6 @@ function Orb({ title, detail }: { title: string; detail: string }) {
     );
 }
 
-function StudioTimingPlan({ plan }: { plan?: ViralStudioTimingPlan }) {
-    if (!plan) return null;
-    const rows = [
-        ["黄金三秒策略", plan.golden3sStrategy],
-        ["出场时机分析", plan.productEntryReason],
-        ["近期爆款与分镜观察", plan.trendInsights],
-    ].filter((entry): entry is [string, string] => Boolean(entry[1]?.trim()));
-    if (!plan.productEntryWindow?.trim() && !rows.length) return null;
-    return (
-        <article className="ss-studio-timing" aria-label="黄金三秒与产品出场策略">
-            <div className="ss-studio-timing-head">
-                <small>爆款节奏与出场策略</small>
-                {plan.productEntryWindow?.trim() ? <span className="ss-studio-timing-badge">产品最佳出场：{plan.productEntryWindow}</span> : null}
-            </div>
-            {rows.length ? (
-                <dl className="ss-studio-timing-grid">
-                    {rows.map(([label, value]) => (
-                        <div key={label}>
-                            <dt>{label}</dt>
-                            <dd>{value}</dd>
-                        </div>
-                    ))}
-                </dl>
-            ) : null}
-        </article>
-    );
-}
-
-function StudioResearch({ research, lessons }: { research?: ViralWebResearch; lessons?: string[] | null }) {
-    if (!research) return null;
-    if (research.status !== "found" || !research.sources?.length) {
-        return <p className="ss-run-note">本次按平台爆款规律、商品信息和知识库分析黄金三秒与出场时段。{research.status === "empty" ? "未找到近 30 天有日期的公开案例。" : "联网搜索暂未返回结果。"}</p>;
-    }
-    return (
-        <details className="ss-web-research">
-            <summary>近期爆款联网参考 · {research.sources.length} 条</summary>
-            {research.queries?.length ? <p className="ss-web-queries">检索关键词：{research.queries.join(" ｜ ")}</p> : null}
-            <ul>
-                {research.sources.map((source, index) => (
-                    <li key={source.url}>
-                        <a href={source.url} target="_blank" rel="noopener noreferrer">
-                            {source.title}
-                        </a>
-                        <small>{[source.site, source.publishTime.slice(0, 10)].filter(Boolean).join(" · ")}</small>
-                        {lessons?.[index] && (
-                            <p className="ss-case-lesson">
-                                <strong>{source.summary?.startsWith("视频画面") ? "视频参考" : "文字参考"}</strong> · {lessons[index]}
-                            </p>
-                        )}
-                    </li>
-                ))}
-            </ul>
-        </details>
-    );
-}
-
 export type BrainView = 1 | 2 | 3 | 4;
 
 /** 灵犀中枢：识别素材 → 写法设定与商品洞察 → 构思脚本（逐行打字）→ 选脚本生成视频。关掉后状态保留，从输入框按钮回来。 */
@@ -667,29 +601,44 @@ export function ScriptBrainModal({
     const { modal } = App.useApp();
     const reduced = useReducedMotion();
     const media = useViralMedia(p);
-    const guided = state.workspace === "script" && format.id === "free";
-    const [assetBusy, setAssetBusy] = useState(false);
-    const [paceDraft, setPaceDraft] = useState<ViralProductEntryPace>(normalizeViralProductEntryPace(p.story?.productEntryPace ?? p.options.productEntryPace));
-    const [revisionDraft, setRevisionDraft] = useState("");
-    const assetPending = p.studioAssetPending;
+    const guided = state.workspace === "script";
+    const hasEnhancedStoryFlow = typeof p.generateOpenings === "function";
+    const hasCurrentStory = Boolean(p.story && (p.storyMatchesSettings ?? p.storyReady));
+    const storyNeedsReviewFix = Boolean(hasCurrentStory && p.story?.review && !p.story.review.passed);
+    const hasComplianceBlocker = Boolean(storyNeedsReviewFix && p.story?.review?.issues?.some((iss) => iss.severity === "error" && iss.type === "content_compliance"));
+    const canConfirmToAssets = Boolean(p.storyReady || (hasCurrentStory && !hasComplianceBlocker));
+    const openingCount = p.analysis?.openingCandidates?.length ?? 0;
+    const projectKey = `${p.project?.id || ""}::${p.insight?.name || ""}`;
+    const [storySubStage, setStorySubStage] = useState<StorySubStage>(() => (hasCurrentStory ? "story" : openingCount > 0 ? "openings" : "settings"));
+    const prevStoryIdRef = useRef<string | undefined>(p.story?.id);
+    const prevOpeningCountRef = useRef<number>(openingCount);
+    const prevProjectKeyRef = useRef<string>(projectKey);
     useEffect(() => {
-        setPaceDraft(normalizeViralProductEntryPace(p.story?.productEntryPace ?? p.options.productEntryPace));
-    }, [p.story?.id, p.story?.productEntryPace, p.options.productEntryPace]);
+        const currentStoryId = hasCurrentStory ? p.story?.id : undefined;
+        if (projectKey !== prevProjectKeyRef.current) {
+            setStorySubStage(currentStoryId ? "story" : openingCount > 0 ? "openings" : "settings");
+        } else if (currentStoryId && currentStoryId !== prevStoryIdRef.current) {
+            setStorySubStage("story");
+        } else if (!currentStoryId && openingCount > 0 && prevOpeningCountRef.current === 0) {
+            setStorySubStage("openings");
+        } else if (!currentStoryId && storySubStage === "story" && hasEnhancedStoryFlow) {
+            setStorySubStage(openingCount > 0 ? "openings" : "settings");
+        }
+        prevProjectKeyRef.current = projectKey;
+        prevStoryIdRef.current = currentStoryId;
+        prevOpeningCountRef.current = openingCount;
+    }, [projectKey, hasCurrentStory, p.story?.id, openingCount, storySubStage, hasEnhancedStoryFlow]);
+    const [assetBusy, setAssetBusy] = useState(false);
+    const assetPending = p.studioAssetPending;
     const recognize = () => p.run("recognize", { mode: "studio", format: format.id === "free" ? "" : format.id, scene: format.scene, ...(guided ? { studioFlow: true, subtitles: false } : {}) });
     const writeStory = (extra?: Partial<ViralPlanOptions>) => {
         if (p.running || !p.fresh || p.missing || assetPending) return;
         const patchValues: Partial<ViralPlanOptions> = {};
         if (extra && "webSearch" in extra) patchValues.webSearch = extra.webSearch;
         if (extra && "productEntryPace" in extra) patchValues.productEntryPace = extra.productEntryPace;
-        if (Object.keys(patchValues).length > 0) p.patch(patchValues);
+        if (Object.keys(patchValues).length > 0) p.patch?.(patchValues);
         setView(2);
-        void p.run("story", { mode: "studio", format: "", studioFlow: true, subtitles: false, deepThinking: false, ...extra });
-    };
-    const refineStory = () => {
-        const trimmed = revisionDraft.trim();
-        const nextPace = normalizeViralProductEntryPace(paceDraft) || undefined;
-        setRevisionDraft("");
-        writeStory({ productEntryPace: nextPace, storyRevision: trimmed || undefined });
+        void p.run("story", { mode: "studio", format: format.id === "free" ? "" : format.id, scene: format.scene, studioFlow: true, subtitles: false, deepThinking: false, ...extra });
     };
     const noteRef = useRef<HTMLTextAreaElement>(null);
     const [editor, setEditor] = useState<{ original: string; story?: ViralStudioStory; scriptId?: string; cursor: number } | null>(null);
@@ -710,19 +659,28 @@ export function ScriptBrainModal({
     const failedStep = { recognize: 1, story: 2, script: 4 }[p.project?.parameters.viral?.stage || "recognize"];
     const showError = Boolean(error && (!guided || (!p.running && (view === failedStep || Boolean(p.error)))));
     const dialogueOverflow = error?.match(/第 (\d+) 至 (\d+) 镜对白无法在所选 (\d+) 秒内自然说完/);
+    const legacyRecognitionSchemaError = view === 1 && !p.analysis && Boolean(error && /请选择有效的画面媒介|创作方向.*请重新分析|商品分析信息不完整/.test(error));
     const guidedError = dialogueOverflow
         ? `第 ${dialogueOverflow[1]} 至 ${dialogueOverflow[2]} 镜的对白过长，无法在 ${dialogueOverflow[3]} 秒内自然说完。可返回「写剧情」精简台词，或直接重写分镜。`
-        : error && /积分不足|余额不足|请先登录|登录已失效|权限不足|已达上限|频次|请等待|请先|请移除|请检查|^剧情未通过|^剧情校验|^剧情审核|^独立评审|^创意或参考|^两轮构思|等待模型响应超时/.test(error)
-          ? error
-          : view === 1
-            ? "商品识别还没完成，请重新识别。"
-            : view === 2
-              ? "本次剧情生成未成功。商品信息和创作选项已保留，可重新写剧情。"
-              : "本次分镜生成失败，可沿用当前剧情和资产重写分镜。";
+        : legacyRecognitionSchemaError
+          ? "商品识别服务已升级修复（上次尝试未扣除积分），点击右下角「重新识别」即可继续创作。"
+          : error &&
+              /积分不足|余额不足|请先登录|登录已失效|权限不足|已达上限|频次|请等待|请先|请移除|请检查|所选.*(?:不支持|无法|已停用|超过|冲突)|当前(?:模型|分析模型|理解模型)|参考视频|参考片|参考音色|音色绑定|裁剪|暂未开放|模型不可用|模型服务繁忙|儿童商品|未成年人|黄金三秒|开场方案|局部修复|^剧情未通过|^剧情校验|^剧情审核|^独立评审|^创意或参考|^两轮构思|等待模型响应超时/.test(
+                  error,
+              )
+            ? error
+            : view === 1
+              ? "本次商品识别遇到服务波动未完成（未扣除积分），请点击右下角「重新识别」重试。"
+              : view === 2
+                ? "本次剧情生成未成功。商品信息和创作选项已保留，可重新写剧情。"
+                : "本次分镜生成失败，可沿用当前剧情和资产重写分镜。";
     const recognitionFailed = !p.analysis && !p.running && Boolean(p.error || p.project?.error);
     const needsRecognition = !p.analysis || !p.fresh;
-    const selected = guided && (!p.storyReady || p.scriptModelIssue || !p.options.studioStoryId) ? null : p.selected;
-    const selectedBatch = p.batches.find((batch) => batch.scripts.some((script) => script.id === selected?.id));
+    const rawSelected = p.selected;
+    const rawSelectedBatch = p.batches.find((batch) => batch.scripts.some((script) => script.id === rawSelected?.id));
+    const isLegacyScriptWithoutStory = Boolean(!p.options.studioFlow && !p.story && rawSelected && !rawSelectedBatch?.inputs?.studioStoryId);
+    const selected = guided && !isLegacyScriptWithoutStory && (!p.storyReady || p.scriptModelIssue || !p.options.studioStoryId) ? null : rawSelected;
+    const selectedBatch = rawSelectedBatch;
     const selectedInputs = selectedBatch?.inputs;
     const webResearch = selectedInputs?.webResearch;
     const quote = useScriptCreditsQuote(state, p);
@@ -737,7 +695,7 @@ export function ScriptBrainModal({
     }, [p.scriptRunning, selected]);
     const editingStory = guided && view === 2;
     const editLabel = editingStory ? "剧情" : guided ? "分镜" : "脚本";
-    const canEdit = editingStory ? p.storyReady && p.story : view === (guided ? 4 : 2) && selected;
+    const canEdit = editingStory ? Boolean(hasCurrentStory && p.story && (!hasEnhancedStoryFlow || storySubStage === "story")) : view === (guided ? 4 : 2) && Boolean(selected);
     const beginEdit = (shotIndex?: number) => {
         if (p.running || !canEdit) return;
         const story = editingStory ? p.story : undefined;
@@ -766,7 +724,7 @@ export function ScriptBrainModal({
             setView(guided ? 4 : 2);
             void p.run("script", {
                 mode: "studio",
-                ...(guided ? { studioFlow: true, format: "", subtitles: false } : {}),
+                ...(guided ? { studioFlow: true, format: format.id === "free" ? "" : format.id, scene: format.scene, subtitles: false } : {}),
                 autoMatch: p.options.autoMatch ?? format.id !== "free",
                 // Use a fast draft plus the independent genre/content review.
                 deepThinking: false,
@@ -792,6 +750,18 @@ export function ScriptBrainModal({
         }
     };
 
+    const proceedToAssets = async () => {
+        if (p.running || !canConfirmToAssets) return;
+        if (typeof p.confirmStory === "function") {
+            if (storyNeedsReviewFix) {
+                const ok = await p.confirmStory();
+                if (!ok) return;
+            } else {
+                void p.confirmStory();
+            }
+        }
+        setView(3);
+    };
     const step1Done = Boolean(p.analysis && p.fresh);
     const step2Done = Boolean(selected) && !p.scriptRunning;
     const imagesForList = p.images;
@@ -841,7 +811,7 @@ export function ScriptBrainModal({
                                     {guided ? (
                                         studioSteps.map((label, index) => {
                                             const number = (index + 1) as BrainView;
-                                            const enabled = [true, step1Done, step1Done && p.storyReady, Boolean(selected || p.scriptRunning || (p.storyReady && failedStep === 4 && error))][index];
+                                            const enabled = [true, step1Done, step1Done && canConfirmToAssets, Boolean(selected || p.scriptRunning || (p.storyReady && failedStep === 4 && error))][index];
                                             const done = [step1Done, p.storyReady, Boolean(selected), step2Done][index];
                                             return (
                                                 <li key={label}>
@@ -850,8 +820,17 @@ export function ScriptBrainModal({
                                                         data-active={view === number || undefined}
                                                         data-done={done || undefined}
                                                         aria-current={view === number ? "step" : undefined}
-                                                        disabled={saving || assetBusy || (!enabled && view !== number)}
-                                                        onClick={() => view !== number && leaveEditor(() => setView(number))}
+                                                        disabled={saving || assetBusy || p.running || (!enabled && view !== number)}
+                                                        onClick={() =>
+                                                            view !== number &&
+                                                            leaveEditor(() => {
+                                                                if (number === 3 && storyNeedsReviewFix) {
+                                                                    void proceedToAssets();
+                                                                    return;
+                                                                }
+                                                                setView(number);
+                                                            })
+                                                        }
                                                     >
                                                         <span>{done && view !== number ? <Check className="size-3.5" /> : number}</span>
                                                         {label}
@@ -969,114 +948,18 @@ export function ScriptBrainModal({
                                         ) : guided && view === 2 ? (
                                             p.storyRunning ? (
                                                 <ScriptProgress p={p} />
-                                            ) : p.storyReady && p.story ? (
-                                                <motion.section className="ss-studio-stage" initial={reduced ? false : { opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }}>
-                                                    {(() => {
-                                                        const storyTags = studioChoiceTags(p.story.choices, studioCatalog);
-                                                        return storyTags.length > 0 ? (
-                                                            <div className="ss-studio-picked-list" aria-label="本剧情使用的模板与选项">
-                                                                {storyTags.map((tag) => (
-                                                                    <span key={tag.key} className="ss-studio-template-chip is-static">
-                                                                        {tag.prefix}：{tag.label}
-                                                                    </span>
-                                                                ))}
-                                                            </div>
-                                                        ) : null;
-                                                    })()}
-                                                    {p.story.decision ? (
-                                                        <details className="ss-web-research ss-story-choice">
-                                                            <summary>创作依据 · 五案择优 · 原稿 {p.story.decision.total} / 100</summary>
-                                                            <p>
-                                                                {p.story.decision.idea.approach} · {p.story.decision.final.reason}
-                                                            </p>
-                                                            <div className="ss-story-score">
-                                                                {["黄金三秒", "剧情精彩度", "持续观看", "创意原创", "自然植入", "商品真实", "生成可行", "结尾记忆"].map((label, i) => (
-                                                                    <span key={label}>
-                                                                        {label}{" "}
-                                                                        <b>
-                                                                            {p.story?.decision?.final.scores[i]} / {[20, 20, 15, 15, 10, 10, 5, 5][i]}
-                                                                        </b>
-                                                                    </span>
-                                                                ))}
-                                                            </div>
-                                                            <small>内部创作审核分，不代表真实播放量或完播率。</small>
-                                                            <StudioTimingPlan plan={p.story.timingPlan} />
-                                                            <StudioResearch research={p.story.webResearch} lessons={p.story.decision.lessons} />
-                                                        </details>
-                                                    ) : (
-                                                        <StudioTimingPlan plan={p.story.timingPlan} />
-                                                    )}
-                                                    <section className="ss-studio-refine" aria-label="微调出场时机与剧情">
-                                                        <div className="ss-studio-refine-head">
-                                                            <small>产品出场时机</small>
-                                                            <div className="ss-studio-pace-pills" role="group" aria-label="选择产品出场时机">
-                                                                {PRODUCT_ENTRY_PACES.map((item) => (
-                                                                    <button key={item.value || "auto"} type="button" title={item.hint} disabled={p.running} data-active={paceDraft === item.value || undefined} onClick={() => setPaceDraft(item.value)}>
-                                                                        {item.label}
-                                                                    </button>
-                                                                ))}
-                                                            </div>
-                                                        </div>
-                                                        <div className="ss-studio-pace-pills" aria-label="快捷改写剧情">
-                                                            {["换个脑洞", "加强反转", "更搞笑", "更有共鸣", "减少广告感"].map((label) => (
-                                                                <button
-                                                                    key={label}
-                                                                    type="button"
-                                                                    disabled={p.running || !p.fresh || !!p.missing || assetPending}
-                                                                    onClick={() => {
-                                                                        writeStory({ productEntryPace: normalizeViralProductEntryPace(paceDraft) || undefined, storyRevision: [label, revisionDraft.trim()].filter(Boolean).join("，").slice(0, 400) });
-                                                                        setRevisionDraft("");
-                                                                    }}
-                                                                >
-                                                                    {label}
-                                                                </button>
-                                                            ))}
-                                                        </div>
-                                                        <div className="ss-studio-refine-row">
-                                                            <input
-                                                                type="text"
-                                                                maxLength={400}
-                                                                disabled={p.running}
-                                                                value={revisionDraft}
-                                                                placeholder="一句话微调剧情（选填），例如：前3秒再抽象一点，商品第14秒再登场"
-                                                                aria-label="一句话微调剧情"
-                                                                onChange={(event) => setRevisionDraft(event.target.value)}
-                                                                onKeyDown={(event) => {
-                                                                    if (event.key === "Enter" && !event.nativeEvent.isComposing) {
-                                                                        event.preventDefault();
-                                                                        refineStory();
-                                                                    }
-                                                                }}
-                                                            />
-                                                            <button
-                                                                type="button"
-                                                                className={paceDraft !== normalizeViralProductEntryPace(p.story.productEntryPace) || revisionDraft.trim() ? "ss-primary ss-studio-refine-btn" : "ss-ghost ss-studio-refine-btn"}
-                                                                disabled={p.running || !p.fresh || Boolean(p.missing) || assetPending}
-                                                                onClick={refineStory}
-                                                            >
-                                                                按调整重写
-                                                            </button>
-                                                        </div>
-                                                    </section>
-                                                    {state.publicConfig?.viralWebSearchReady === true && !p.story.webSearch ? (
-                                                        <div className="ss-studio-web-cta">
-                                                            <span>当前未开启联网检索，仅按平台规律与所选模板推演。</span>
-                                                            <button type="button" className="ss-ghost" disabled={p.running || !p.fresh || Boolean(p.missing) || assetPending} onClick={() => writeStory({ webSearch: true })}>
-                                                                开启抖音联网分析重写
-                                                            </button>
-                                                        </div>
-                                                    ) : null}
-                                                    <article className="ss-studio-opening" onDoubleClick={() => beginEdit()}>
-                                                        <small>黄金三秒 · 0–3 秒</small>
-                                                        <p>{p.story.opening}</p>
-                                                    </article>
-                                                    <article className="ss-studio-plot" onDoubleClick={() => beginEdit()}>
-                                                        <small>{p.story.seconds} 秒剧情</small>
-                                                        <h3>{p.story.title || "剧情草稿"}</h3>
-                                                        <p>{p.story.plot}</p>
-                                                    </article>
-                                                    {!p.story.decision && <StudioResearch research={p.story.webResearch} />}
-                                                </motion.section>
+                                            ) : hasEnhancedStoryFlow || hasCurrentStory ? (
+                                                <ScriptStoryWorkbench
+                                                    p={p}
+                                                    format={format}
+                                                    studioCatalog={studioCatalog}
+                                                    webSearchReady={state.publicConfig?.viralWebSearchReady === true}
+                                                    assetPending={Boolean(assetPending)}
+                                                    onBeginEdit={() => beginEdit()}
+                                                    onLegacyWriteStory={writeStory}
+                                                    subStage={hasEnhancedStoryFlow ? storySubStage : "story"}
+                                                    setSubStage={setStorySubStage}
+                                                />
                                             ) : (
                                                 <Orb title={showError ? "本次剧情未保存" : "准备写剧情"} detail={showError ? "可沿用当前商品信息与创作选项重试" : "根据当前商品信息、时长和创作选项编写剧情"} />
                                             )
@@ -1143,7 +1026,12 @@ export function ScriptBrainModal({
                                                                 </div>
                                                             </header>
                                                             <div onDoubleClick={() => beginEdit()}>
-                                                                <RevealScript script={selected} onEditShot={p.running ? undefined : beginEdit} media={[...media.images, ...media.voices]} animate={revealId === selected.id && !reduced} />
+                                                                <RevealScript
+                                                                    script={selected}
+                                                                    onEditShot={p.running ? undefined : beginEdit}
+                                                                    media={[...media.images, ...(media.videos || []), ...media.voices]}
+                                                                    animate={revealId === selected.id && !reduced}
+                                                                />
                                                             </div>
                                                         </article>
                                                     </>
@@ -1183,7 +1071,11 @@ export function ScriptBrainModal({
                                                         : needsRecognition
                                                           ? recognitionHint
                                                           : guided
-                                                            ? "确认商品信息和时长后，开始写剧情"
+                                                            ? hasCurrentStory
+                                                                ? "剧情已就绪，可前往查看或更换黄金三秒开场"
+                                                                : openingCount > 0
+                                                                  ? "已生成 3 个黄金三秒候选，下一步选择开场"
+                                                                  : "确认商品信息与剧情方向后，先生成 3 个黄金三秒开场"
                                                             : "识别结果和设置都可以改，写脚本时按改后的提交"}
                                             </span>
                                             {needsRecognition && p.missing && !p.running ? (
@@ -1197,30 +1089,151 @@ export function ScriptBrainModal({
                                                 data-pulse={p.recognizing || undefined}
                                                 disabled={saving || p.running || Boolean(p.missing) || (guided && assetPending)}
                                                 title={p.missing || (guided && assetPending ? "资产仍在生成" : undefined)}
-                                                onClick={() => (needsRecognition ? void recognize() : guided ? writeStory() : writeScript())}
+                                                onClick={() => {
+                                                    if (needsRecognition) {
+                                                        void recognize();
+                                                        return;
+                                                    }
+                                                    if (!guided) {
+                                                        writeScript();
+                                                        return;
+                                                    }
+                                                    if (!hasEnhancedStoryFlow) {
+                                                        writeStory();
+                                                        return;
+                                                    }
+                                                    if (hasCurrentStory) {
+                                                        setStorySubStage("story");
+                                                        setView(2);
+                                                        return;
+                                                    }
+                                                    if (openingCount > 0) {
+                                                        setStorySubStage("openings");
+                                                        setView(2);
+                                                        return;
+                                                    }
+                                                    setStorySubStage("openings");
+                                                    setView(2);
+                                                    void p.generateOpenings(false);
+                                                }}
                                             >
                                                 {p.recognizing ? (
                                                     <span className="ss-bar-loader" aria-hidden="true" />
                                                 ) : (
                                                     <>
                                                         <Credits value={needsRecognition ? state.publicConfig?.viralRecognizeCredits || 0 : guided ? 0 : scriptFee} />
-                                                        {needsRecognition ? (recognitionFailed || p.analysis ? "重新识别" : "开始识别") : guided ? "写剧情" : "写脚本"} <ArrowUp className="size-4" />
+                                                        {needsRecognition
+                                                            ? recognitionFailed || p.analysis
+                                                                ? "重新识别"
+                                                                : "开始识别"
+                                                            : guided
+                                                              ? !hasEnhancedStoryFlow
+                                                                  ? "写剧情"
+                                                                  : hasCurrentStory
+                                                                    ? "查看剧情"
+                                                                    : openingCount > 0
+                                                                      ? "选择黄金三秒"
+                                                                      : "生成黄金三秒"
+                                                              : "写脚本"}{" "}
+                                                        <ArrowUp className="size-4" />
                                                     </>
                                                 )}
                                             </button>
                                         </>
                                     ) : guided && view === 2 ? (
-                                        <>
-                                            <span className="ss-foot-note">{p.storyRunning ? "正在写剧情和前三秒开场" : p.storyReady ? "确认剧情后，准备角色、场景和声音" : "按当前时长重新写剧情"}</span>
-                                            <button type="button" className={p.storyReady ? "ss-ghost" : "ss-primary"} disabled={p.running || !p.fresh || Boolean(p.missing) || assetPending} onClick={() => writeStory()}>
-                                                {p.storyRunning ? "正在写剧情…" : "重新写剧情"}
-                                            </button>
-                                            {p.storyReady && !p.storyRunning && (
-                                                <button type="button" className="ss-primary" onClick={() => setView(3)}>
-                                                    准备资产 <ArrowUp className="size-4" />
+                                        hasEnhancedStoryFlow && storySubStage === "settings" ? (
+                                            <>
+                                                <span className="ss-foot-note">{p.openingBusy ? "正在构思 3 个差异化黄金三秒开场…" : "设定剧情方向后，先生成 3 个黄金三秒开场供选择"}</span>
+                                                <button
+                                                    type="button"
+                                                    className="ss-primary"
+                                                    disabled={p.running || !p.fresh || Boolean(p.missing) || assetPending}
+                                                    onClick={() => {
+                                                        setStorySubStage("openings");
+                                                        void p.generateOpenings(false);
+                                                    }}
+                                                >
+                                                    {p.openingBusy ? "生成黄金三秒中…" : "生成黄金三秒"} <ArrowUp className="size-4" />
                                                 </button>
-                                            )}
-                                        </>
+                                            </>
+                                        ) : hasEnhancedStoryFlow && storySubStage === "openings" ? (
+                                            <>
+                                                <span className="ss-foot-note">
+                                                    {p.openingBusy
+                                                        ? "正在构思 3 个差异化黄金三秒开场…"
+                                                        : p.storyActionBusy === "generate"
+                                                          ? "正在根据所选黄金三秒生成并审核完整剧情…"
+                                                          : p.analysis?.selectedOpeningId
+                                                            ? "已选择黄金三秒方案，点击生成完整剧情"
+                                                            : "请先选择一个最吸引你的黄金三秒开场"}
+                                                </span>
+                                                {openingCount > 0 ? (
+                                                    <button type="button" className="ss-ghost" disabled={p.running || !p.fresh || Boolean(p.missing) || assetPending} onClick={() => void p.generateOpenings(true)}>
+                                                        换一批开场
+                                                    </button>
+                                                ) : null}
+                                                <button
+                                                    type="button"
+                                                    className="ss-primary"
+                                                    disabled={!p.analysis?.selectedOpeningId || p.running || !p.fresh || Boolean(p.missing) || assetPending}
+                                                    onClick={() => {
+                                                        void (async () => {
+                                                            const ok = await p.generateStoryFromOpening(p.analysis?.selectedOpeningId);
+                                                            if (ok) setStorySubStage("story");
+                                                        })();
+                                                    }}
+                                                >
+                                                    {p.storyActionBusy === "generate" ? "生成完整剧情中…" : "根据此开场生成剧情"} <ArrowUp className="size-4" />
+                                                </button>
+                                            </>
+                                        ) : (
+                                            <>
+                                                <span className="ss-foot-note">
+                                                    {p.storyActionBusy === "confirm"
+                                                        ? "正在确认剧情，即将进入准备资产…"
+                                                        : p.storyActionBusy === "repair"
+                                                          ? "正在局部修复问题片段并重新核验…"
+                                                          : p.storyActionBusy === "review"
+                                                            ? "正在重新审核当前剧情…"
+                                                            : p.storyRunning || p.storyActionBusy
+                                                              ? "正在创作并审核剧情…"
+                                                              : hasComplianceBlocker
+                                                                ? "当前剧情存在内容合规问题，请先修复后再进入下一步"
+                                                                : storyNeedsReviewFix
+                                                                  ? "检测到可调整片段：可点「一键修复片段」，或直接确认当前剧情进入准备资产"
+                                                                  : p.storyReady
+                                                                    ? "确认剧情后，下一步生成角色、场景和声音资产"
+                                                                    : "按当前时长重新写剧情"}
+                                                </span>
+                                                <button
+                                                    type="button"
+                                                    className={hasCurrentStory ? "ss-ghost" : "ss-primary"}
+                                                    disabled={p.running || !p.fresh || Boolean(p.missing) || assetPending}
+                                                    onClick={() => {
+                                                        if (hasEnhancedStoryFlow && (p.story?.selectedOpening || p.analysis?.selectedOpeningId)) {
+                                                            void p.optimizeStory("rewrite_keep_opening");
+                                                        } else if (hasEnhancedStoryFlow) {
+                                                            setStorySubStage("openings");
+                                                            void p.generateOpenings(false);
+                                                        } else {
+                                                            writeStory();
+                                                        }
+                                                    }}
+                                                >
+                                                    {p.storyRunning || p.storyActionBusy === "generate" || p.storyActionBusy === "optimize" ? "正在写剧情…" : "重新写剧情"}
+                                                </button>
+                                                {storyNeedsReviewFix && hasEnhancedStoryFlow && !p.storyRunning && p.storyActionBusy !== "generate" && p.storyActionBusy !== "optimize" && p.storyActionBusy !== "confirm" ? (
+                                                    <button type="button" className="ss-ghost" disabled={p.running} onClick={() => void p.repairStorySegments()}>
+                                                        {p.storyActionBusy === "repair" ? "局部修复中…" : "一键修复片段"}
+                                                    </button>
+                                                ) : null}
+                                                {canConfirmToAssets && !p.storyRunning && p.storyActionBusy !== "generate" && p.storyActionBusy !== "optimize" && p.storyActionBusy !== "repair" && (
+                                                    <button type="button" className="ss-primary" disabled={p.running || !p.fresh || Boolean(p.missing) || assetPending} onClick={() => void proceedToAssets()}>
+                                                        {p.storyActionBusy === "confirm" ? "正在进入准备资产…" : storyNeedsReviewFix ? "确认并准备资产" : "下一步 · 准备资产"} <ArrowUp className="size-4" />
+                                                    </button>
+                                                )}
+                                            </>
+                                        )
                                     ) : guided && view === 3 ? (
                                         <>
                                             <span className="ss-foot-note">{p.studioAssetIssue || p.missing || (assetBusy || assetPending ? "资产准备完成后可写分镜" : "将剧情和已准备的资产编排成分镜")}</span>
@@ -1240,10 +1253,16 @@ export function ScriptBrainModal({
                                             <ScriptModelButton state={state} p={p} />
                                             <ScriptSpecButton state={state} p={p} />
                                             <span className="ss-foot-gap" />
-                                            <button type="button" className="ss-ghost" disabled={saving || p.running || !p.fresh || Boolean(p.missing) || (guided && (assetPending || Boolean(p.studioAssetIssue)))} onClick={writeScript}>
-                                                <RefreshCw className="size-3.5" /> {guided ? "重新写分镜" : "重新写"}
-                                                <Credits value={scriptFee} />
-                                            </button>
+                                            {isLegacyScriptWithoutStory ? (
+                                                <button type="button" className="ss-ghost" disabled={saving || p.running} onClick={() => leaveEditor(() => setView(2))}>
+                                                    去写剧情（黄金三秒）
+                                                </button>
+                                            ) : (
+                                                <button type="button" className="ss-ghost" disabled={saving || p.running || !p.fresh || Boolean(p.missing) || (guided && (assetPending || Boolean(p.studioAssetIssue)))} onClick={writeScript}>
+                                                    <RefreshCw className="size-3.5" /> {guided ? "重新写分镜" : "重新写"}
+                                                    <Credits value={scriptFee} />
+                                                </button>
+                                            )}
                                             <button type="button" className="ss-primary" disabled={!selected || !p.fresh || p.running} onClick={onGenerate}>
                                                 <Credits value={quote.credits} />
                                                 {guided ? "生成视频" : "生成"} <ArrowUp className="size-4" />
@@ -1263,9 +1282,11 @@ export function ScriptBrainModal({
 
 export function BrainButtonLabel({ p }: { p: ViralPlan }): ReactNode {
     if (p.recognizing) return "识别中…";
-    if (p.storyRunning) return "正在写剧情…";
+    if (p.openingBusy === "generate" || p.openingBusy === "refresh") return "正在构思黄金三秒…";
+    if (p.storyRunning || p.storyActionBusy) return "正在写剧情…";
     if (p.scriptRunning) return "正在写脚本…";
     if (p.storyReady && (!p.scripts.length || p.scriptModelIssue)) return `回到${BRAIN_NAME} · 剧情已就绪`;
+    if (p.analysis?.openingCandidates?.length && !p.storyReady && p.fresh) return `回到${BRAIN_NAME} · 选择黄金三秒`;
     if (p.scripts.length && p.fresh) return `回到${BRAIN_NAME} · 脚本已就绪`;
     if (p.analysis && p.fresh) return `回到${BRAIN_NAME}`;
     return BRAIN_NAME;

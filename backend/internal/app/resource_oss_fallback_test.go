@@ -21,6 +21,7 @@ func newResourceFallbackTestService(t *testing.T) (*Service, *gorm.DB) {
 	}
 	if err := db.AutoMigrate(
 		&model.Resource{},
+		&model.ResourceOffloadJob{},
 		&model.UploadReservation{},
 		&model.UserStorageGrant{},
 		&model.UserStorageState{},
@@ -111,5 +112,75 @@ func seedOSSEnabled(t *testing.T, db *gorm.DB, userID string, endpoint string) {
 	}
 	if err := db.Create(&setting).Error; err != nil {
 		t.Fatal(err)
+	}
+}
+
+// TestStoreUploadedResourceLocalFirstForPlatformStorage ensures large/video uploads
+// bound for platform object storage complete immediately to local disk and enqueue a
+// background offload job, while user-owned OSS stays synchronous and fails closed.
+func TestStoreUploadedResourceLocalFirstForPlatformStorage(t *testing.T) {
+	t.Setenv("CANVAS_ALLOWED_PRIVATE_UPSTREAM_HOSTS", "127.0.0.1")
+	service, db := newResourceFallbackTestService(t)
+
+	// 1. Seed a platform storage location (Scope: "platform") bound to an unreachable endpoint
+	//    so synchronous upload would fail immediately if local-first didn't engage.
+	loc := model.StorageLocation{
+		ID:             newID(),
+		Scope:          "platform",
+		Provider:       "aliyun",
+		LocationDigest: "plat-digest-1",
+		ValueJSON:      `{"provider":"aliyun","endpoint":"http://127.0.0.1:1","bucket":"plat-bucket"}`,
+		Active:         true,
+	}
+	if err := db.Create(&loc).Error; err != nil {
+		t.Fatal(err)
+	}
+	res := &model.Resource{
+		ID:               newID(),
+		UserID:           "user-plat",
+		Kind:             "video",
+		Status:           model.ResourceStatusPending,
+		Provider:         "aliyun",
+		Endpoint:         "http://127.0.0.1:1",
+		Bucket:           "plat-bucket",
+		StorageSettingID: loc.ID,
+		ObjectKey:        "users/user-plat/video/clip.mp4",
+		MimeType:         "video/mp4",
+		Size:             12,
+	}
+	if err := db.Create(res).Error; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.storeUploadedResourceObject(res, "clip.mp4", bytes.NewReader([]byte("0123456789ab"))); err != nil {
+		t.Fatalf("expected platform video upload local-first to succeed, got %v", err)
+	}
+	if res.Provider != "local" {
+		t.Fatalf("expected resource provider=local after local-first, got %q", res.Provider)
+	}
+	var job model.ResourceOffloadJob
+	if err := db.Where("resource_id = ?", res.ID).First(&job).Error; err != nil {
+		t.Fatalf("expected pending offload job created, got %v", err)
+	}
+	if job.TargetProvider != "aliyun" || job.TargetBucket != "plat-bucket" || job.Status != model.ResourceOffloadStatusPending {
+		t.Fatalf("unexpected offload job: %+v", job)
+	}
+	payload, err := os.ReadFile(filepath.Join(service.dataDir, "resources", filepath.FromSlash(res.ObjectKey)))
+	if err != nil || string(payload) != "0123456789ab" {
+		t.Fatalf("local-first file mismatch: err=%v data=%q", err, string(payload))
+	}
+
+	// 2. User-owned OSS upload MUST NOT use local-first.
+	seedOSSEnabled(t, db, "user-own", "http://127.0.0.1:1")
+	ownRes, created, err := service.storeUploadedResource(
+		"user-own", "video", "own.mp4", "video/mp4", 12,
+		1280, 720, 0, bytes.NewReader([]byte("0123456789ab")), nil, false,
+	)
+	if err == nil || !created || ownRes != nil {
+		t.Fatalf("expected user-owned OSS upload to fail synchronously without local fallback (created=%v res=%v err=%v)", created, ownRes, err)
+	}
+	var ownJobCount int64
+	db.Model(&model.ResourceOffloadJob{}).Where("user_id = ?", "user-own").Count(&ownJobCount)
+	if ownJobCount != 0 {
+		t.Fatalf("expected zero offload jobs for user-owned OSS, got %d", ownJobCount)
 	}
 }

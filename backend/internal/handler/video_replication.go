@@ -14,6 +14,28 @@ import (
 
 // RegisterVideoReplicationRoutes 注册影棚视频「爆款复刻」接口；归属与功能开关都在 service 校验。
 func RegisterVideoReplicationRoutes(r *gin.RouterGroup, svc *service.Service) {
+	r.POST("/video-replication/stitch", func(c *gin.Context) {
+		user, err := currentUser(c, svc)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		policy, available := loadRuntimePolicy(c, svc)
+		if !available || !enforceRateLimit(c, "tasks:"+user.ID, policy.Request.TaskCreatePerMinute, time.Minute) {
+			return
+		}
+		var req service.VideoStitchInput
+		if err := decodeWorkbenchJSON(c, &req); err != nil {
+			fail(c, http.StatusBadRequest, err)
+			return
+		}
+		task, err := svc.StitchViralVideos(user.ID, req)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		ok(c, task)
+	})
 	r.POST("/video-replication/product-identification", videoReplicationIdentification(svc))
 	r.GET("/video-replication/target-tracking/source/:id", func(c *gin.Context) {
 		user, err := currentUser(c, svc)
@@ -58,6 +80,19 @@ func RegisterVideoReplicationRoutes(r *gin.RouterGroup, svc *service.Service) {
 			return
 		}
 		ok(c, result)
+	})
+	r.GET("/video-replication/bgm-preview", func(c *gin.Context) {
+		if _, err := currentUser(c, svc); err != nil {
+			failService(c, err)
+			return
+		}
+		wav, err := svc.DouyinBGMPreviewWAV(c.Query("style"))
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		c.Header("Cache-Control", "private, max-age=86400")
+		c.Data(http.StatusOK, "audio/wav", wav)
 	})
 	group := r.Group("/video-replication/projects")
 	group.POST("/:id/outputs/:outputId/comparison-download", videoComparisonDownload(svc))
@@ -382,6 +417,173 @@ func RegisterVideoReplicationRoutes(r *gin.RouterGroup, svc *service.Service) {
 			return
 		}
 		view, err := svc.SaveViralReference(user.ID, c.Param("id"), req)
+		respond(c, view, err)
+	})
+	group.POST("/:id/viral-openings/generate", func(c *gin.Context) {
+		user, err := currentUser(c, svc)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		policy, available := loadRuntimePolicy(c, svc)
+		if !available || !enforceRateLimit(c, "tasks:"+user.ID, policy.Request.TaskCreatePerMinute, time.Minute) {
+			return
+		}
+		var req service.ViralOpeningGenerateInput
+		if err := decodeWorkbenchJSON(c, &req); err != nil {
+			fail(c, http.StatusBadRequest, err)
+			return
+		}
+		view, err := svc.GenerateViralOpenings(c.Request.Context(), user.ID, c.Param("id"), req)
+		respond(c, view, err)
+	})
+	group.POST("/:id/viral-openings/custom", func(c *gin.Context) {
+		user, err := currentUser(c, svc)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		policy, available := loadRuntimePolicy(c, svc)
+		if !available || !enforceRateLimit(c, "tasks:"+user.ID, policy.Request.TaskCreatePerMinute, time.Minute) {
+			return
+		}
+		var req service.ViralOpeningCustomInput
+		if err := decodeWorkbenchJSON(c, &req); err != nil {
+			fail(c, http.StatusBadRequest, err)
+			return
+		}
+		view, err := svc.CreateCustomViralOpening(c.Request.Context(), user.ID, c.Param("id"), req)
+		respond(c, view, err)
+	})
+	group.POST("/:id/viral-openings/select", func(c *gin.Context) {
+		user, err := currentUser(c, svc)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		var req service.ViralOpeningSelectInput
+		if err := decodeWorkbenchJSON(c, &req); err != nil {
+			fail(c, http.StatusBadRequest, err)
+			return
+		}
+		view, err := svc.SelectViralOpening(user.ID, c.Param("id"), req)
+		respond(c, view, err)
+	})
+	group.GET("/:id/viral-openings/history", func(c *gin.Context) {
+		user, err := currentUser(c, svc)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		view, err := svc.ViralOpeningHistory(user.ID, c.Param("id"))
+		respond(c, view, err)
+	})
+	group.POST("/:id/viral-openings/:openingId/rewrite", func(c *gin.Context) {
+		user, err := currentUser(c, svc)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		policy, available := loadRuntimePolicy(c, svc)
+		if !available || !enforceRateLimit(c, "tasks:"+user.ID, policy.Request.TaskCreatePerMinute, time.Minute) {
+			return
+		}
+		var req service.ViralOpeningRewriteInput
+		if err := decodeWorkbenchJSON(c, &req); err != nil {
+			fail(c, http.StatusBadRequest, err)
+			return
+		}
+		view, err := svc.RewriteViralOpeningCandidate(c.Request.Context(), user.ID, c.Param("id"), c.Param("openingId"), req)
+		respond(c, view, err)
+	})
+	group.PUT("/:id/viral-openings/:openingId", func(c *gin.Context) {
+		user, err := currentUser(c, svc)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		var req service.ViralOpeningEditInput
+		if err := decodeWorkbenchJSON(c, &req); err != nil {
+			fail(c, http.StatusBadRequest, err)
+			return
+		}
+		view, err := svc.UpdateViralOpeningCandidate(user.ID, c.Param("id"), c.Param("openingId"), req)
+		respond(c, view, err)
+	})
+	group.POST("/:id/viral-stories/generate", func(c *gin.Context) {
+		user, err := currentUser(c, svc)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		policy, available := loadRuntimePolicy(c, svc)
+		if !available || !enforceRateLimit(c, "tasks:"+user.ID, policy.Request.TaskCreatePerMinute, time.Minute) {
+			return
+		}
+		var req service.ViralStoryGenerateInput
+		if err := decodeWorkbenchJSON(c, &req); err != nil {
+			fail(c, http.StatusBadRequest, err)
+			return
+		}
+		view, err := svc.GenerateViralStoryFromOpening(c.Request.Context(), user.ID, c.Param("id"), req)
+		respond(c, view, err)
+	})
+	group.POST("/:id/viral-stories/optimize", func(c *gin.Context) {
+		user, err := currentUser(c, svc)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		policy, available := loadRuntimePolicy(c, svc)
+		if !available || !enforceRateLimit(c, "tasks:"+user.ID, policy.Request.TaskCreatePerMinute, time.Minute) {
+			return
+		}
+		var req service.ViralStoryOptimizeInput
+		if err := decodeWorkbenchJSON(c, &req); err != nil {
+			fail(c, http.StatusBadRequest, err)
+			return
+		}
+		view, err := svc.OptimizeViralStory(c.Request.Context(), user.ID, c.Param("id"), req)
+		respond(c, view, err)
+	})
+	group.POST("/:id/viral-stories/review", func(c *gin.Context) {
+		user, err := currentUser(c, svc)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		policy, available := loadRuntimePolicy(c, svc)
+		if !available || !enforceRateLimit(c, "tasks:"+user.ID, policy.Request.TaskCreatePerMinute, time.Minute) {
+			return
+		}
+		view, err := svc.ReviewViralStoryEndpoint(c.Request.Context(), user.ID, c.Param("id"))
+		respond(c, view, err)
+	})
+	group.POST("/:id/viral-stories/repair", func(c *gin.Context) {
+		user, err := currentUser(c, svc)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		policy, available := loadRuntimePolicy(c, svc)
+		if !available || !enforceRateLimit(c, "tasks:"+user.ID, policy.Request.TaskCreatePerMinute, time.Minute) {
+			return
+		}
+		var req service.ViralStoryRepairInput
+		if err := decodeWorkbenchJSON(c, &req); err != nil {
+			fail(c, http.StatusBadRequest, err)
+			return
+		}
+		view, err := svc.RepairViralStorySegments(c.Request.Context(), user.ID, c.Param("id"), req)
+		respond(c, view, err)
+	})
+	group.POST("/:id/viral-stories/:storyId/confirm", func(c *gin.Context) {
+		user, err := currentUser(c, svc)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		view, err := svc.ConfirmViralStory(user.ID, c.Param("id"), c.Param("storyId"))
 		respond(c, view, err)
 	})
 	group.PUT("/:id/viral-stories/:storyId", func(c *gin.Context) {

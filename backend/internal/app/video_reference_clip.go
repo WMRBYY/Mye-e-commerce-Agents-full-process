@@ -61,7 +61,7 @@ func (s *Service) storeReferenceFile(userID, name, path string, meta videoReplic
 	if err = s.ReserveChunkUploadSessionForPurpose(userID, id, info.Size(), time.Now().Add(time.Hour), 32, UploadPurposeReplicationVideo); err != nil {
 		return nil, err
 	}
-	return s.UploadReservedResourceFile(userID, id, name, info.Size(), "video", meta.Width, meta.Height, meta.DurationMs, file, identity)
+	return s.UploadReservedResourceFileSync(userID, id, name, info.Size(), "video", meta.Width, meta.Height, meta.DurationMs, file, identity)
 }
 
 var referenceClipSlots = make(chan struct{}, 2)

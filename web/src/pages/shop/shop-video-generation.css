@@ -1,4 +1,4 @@
-/* 生成记录中的普通视频创作。复用工作台控件，仅将输入与参数排进共用底部输入框。 */
+/* 生成记录中的普通视频创作。复用工作台数据链路，界面完全对齐电商模式圆润胶囊与悬浮面板。 */
 .svg-workspace {
     position: absolute;
     inset: 0;
@@ -48,9 +48,14 @@
     color: var(--ms-muted);
     font-size: var(--fs-caption);
     cursor: pointer;
+    transition:
+        background-color 0.16s,
+        border-color 0.16s,
+        color 0.16s;
 }
 .svg-history-filters button:hover {
     background: var(--ms-hover);
+    color: var(--ms-text);
 }
 .svg-history-filters button[aria-pressed="true"] {
     border-color: color-mix(in srgb, var(--ms-accent) 32%, transparent);
@@ -89,9 +94,12 @@
     margin-left: var(--space-2);
     background: var(--ms-border);
 }
+
+/* ---------- 底部共用输入框内的视频创作区 ---------- */
 .svg-composer.wb-shell {
     display: flex;
     flex-direction: column;
+    height: 100%;
     padding: 0;
     gap: 0;
     background: transparent;
@@ -150,8 +158,17 @@
     min-height: 72px;
     padding: var(--space-2);
     border: 1px dashed var(--ms-border-strong);
-    border-radius: var(--r-md);
+    border-radius: 14px;
     background: var(--ms-soft);
+    transition:
+        border-color 0.18s var(--ms-ease),
+        background-color 0.18s var(--ms-ease),
+        transform 0.2s var(--ms-ease);
+}
+.svg-inputs .wb-drop:hover {
+    border-color: var(--ms-accent);
+    background: var(--ms-hover);
+    transform: translateY(-1px);
 }
 .svg-inputs .wb-drop-icon {
     width: 24px;
@@ -163,15 +180,27 @@
     font-weight: 400;
 }
 .svg-inputs .wb-ref-add {
-    width: 40px;
+    width: 42px;
+    border-radius: 14px;
 }
 .svg-inputs .wb-ref-library {
     width: 64px;
+    border-radius: 14px;
     background: transparent;
+    transition:
+        background-color 0.18s var(--ms-ease),
+        color 0.18s var(--ms-ease);
+}
+.svg-inputs .wb-ref-library:hover:not(:disabled) {
+    background: var(--ms-hover);
 }
 .svg-inputs .wb-ref {
     width: 64px;
     height: 72px;
+    border-radius: 14px;
+}
+.svg-inputs .wb-ref-media {
+    border-radius: 14px;
 }
 .svg-inputs .wb-drop-copy small {
     display: none;
@@ -192,6 +221,8 @@
 .svg-inputs .wb-prompt-meta > span:last-child {
     display: none;
 }
+
+/* ---------- 底部工具条（胶囊模型选择器 + 圆润规格浮层 + 条数浮层） ---------- */
 .svg-toolbar {
     display: flex;
     align-items: center;
@@ -206,31 +237,109 @@
     align-items: center;
     flex: 1;
     min-width: 0;
-    gap: var(--space-2);
+    gap: 6px;
     overflow-x: auto;
-    scrollbar-width: thin;
+    scrollbar-width: none;
+}
+.svg-controls::-webkit-scrollbar {
+    display: none;
 }
 .svg-controls > * {
     flex: 0 0 auto;
 }
 .svg-controls .sp-chip {
-    max-width: 380px;
+    height: 34px;
+    max-width: 280px;
+    padding: 0 12px;
+    border-radius: var(--r-full);
+    border: 1px solid transparent;
+    background: var(--ms-soft);
+    color: var(--ms-text-2);
+    font-size: 12.5px;
+    font-weight: 600;
+    transition:
+        background-color 0.18s var(--ms-ease),
+        border-color 0.18s var(--ms-ease),
+        color 0.18s var(--ms-ease),
+        transform 0.18s var(--ms-ease);
 }
-.svg-toolbar .sp-chip-label {
-    display: flex;
+.svg-controls .sp-chip:hover,
+.svg-controls .sp-chip[data-open] {
+    border-color: var(--ms-border-strong);
+    background: var(--ms-hover);
+    color: var(--ms-text);
+}
+.svg-controls .sp-chip[data-tone="accent"] {
+    border-color: color-mix(in srgb, var(--ms-accent) 24%, transparent);
+    background: var(--ms-accent-soft);
+    color: var(--ms-accent-text);
+}
+.svg-controls .sp-chip[data-tone="accent"]:hover,
+.svg-controls .sp-chip[data-tone="accent"][data-open] {
+    border-color: color-mix(in srgb, var(--ms-accent) 44%, transparent);
+    background: color-mix(in srgb, var(--ms-accent) 20%, var(--ms-surface));
+    color: var(--ms-accent-text);
+}
+
+/* 创作页同款双栏模型选择器：工具栏触发器同步为电商模式圆润胶囊 */
+.sim-creation-dock .svg-composer .svg-model-picker.canvas-composer-model-picker,
+.app-user-workspace .svg-composer .svg-model-picker.canvas-composer-model-picker {
+    width: auto !important;
+    min-width: 0;
+    max-width: 224px;
+    min-height: 34px !important;
+    height: 34px !important;
+    padding: 0 12px !important;
+    border: 1px solid transparent !important;
+    border-radius: var(--r-full) !important;
+    background: var(--ms-soft) !important;
+    color: var(--ms-text-2) !important;
+    font-size: 12.5px !important;
+    font-weight: 600 !important;
+    box-shadow: none !important;
+    transition:
+        background-color 0.18s var(--ms-ease),
+        border-color 0.18s var(--ms-ease),
+        color 0.18s var(--ms-ease),
+        transform 0.18s var(--ms-ease) !important;
+}
+.sim-creation-dock .svg-composer .svg-model-picker.canvas-composer-model-picker:is(:hover, [aria-expanded="true"]),
+.app-user-workspace .svg-composer .svg-model-picker.canvas-composer-model-picker:is(:hover, [aria-expanded="true"]) {
+    border-color: var(--ms-border-strong) !important;
+    background: var(--ms-hover) !important;
+    color: var(--ms-text) !important;
+}
+.sim-creation-dock .svg-composer .svg-model-picker.canvas-composer-model-picker:active,
+.app-user-workspace .svg-composer .svg-model-picker.canvas-composer-model-picker:active {
+    transform: scale(0.97);
+}
+.svg-composer .svg-model-picker .canvas-model-picker-trigger-icon {
+    flex: 0 0 18px;
+    width: 18px;
+    height: 18px;
+}
+
+/* 弹出的创作页双栏模型菜单：圆角与表面色调对齐电商浮层 */
+:root body .svg-model-picker-popover .creation-model-picker-surface.canvas-composer-popover-surface {
+    border-radius: 20px !important;
+}
+:root body .svg-model-picker-popover .canvas-model-picker-brand,
+:root body .svg-model-picker-popover .canvas-model-picker-option {
+    border-radius: 14px;
+}
+
+.svg-spec-pill-label {
+    display: inline-flex;
     align-items: center;
-    gap: var(--space-2);
 }
-.svg-model-label {
-    max-width: 180px;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    flex-shrink: 0;
+.svg-spec-segment {
+    display: inline-flex;
+    align-items: center;
 }
-.svg-spec-label {
-    color: var(--ms-muted);
-    font-size: var(--fs-caption);
+.svg-empty-model {
+    text-decoration: none;
 }
+
 .svg-toolbar .wb-footer {
     display: flex;
     flex: 0 0 auto;
@@ -245,10 +354,17 @@
     margin-left: auto;
 }
 .svg-toolbar .wb-estimate strong {
-    display: flex;
+    display: inline-flex;
     align-items: center;
     gap: var(--space-1);
-    font-size: var(--fs-caption);
+    height: 28px;
+    padding: 0 10px;
+    border-radius: var(--r-full);
+    background: var(--ms-soft);
+    color: var(--ms-text);
+    font-size: 12px;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
 }
 .svg-toolbar .wb-estimate > span {
     display: none;
@@ -258,92 +374,780 @@
     width: 36px;
     height: 36px;
     padding: 0;
+    border: 0;
     border-radius: var(--r-full);
+    background: var(--ms-accent-soft);
+    color: var(--ms-accent-text);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ms-accent) 32%, transparent);
+    transition:
+        transform 0.2s var(--ms-ease),
+        background-color 0.2s var(--ms-ease);
+}
+.svg-toolbar .wb-submit.ant-btn:not(:disabled):hover {
+    background: color-mix(in srgb, var(--ms-accent) 24%, var(--ms-surface));
+    color: var(--ms-accent-text);
+    transform: translateY(-1px);
+}
+.svg-toolbar .wb-submit.ant-btn:disabled {
+    background: var(--ms-soft);
+    color: var(--ms-faint);
+    box-shadow: none;
 }
 .svg-toolbar .wb-submit > span:not(.ant-btn-icon) {
     display: none;
 }
+
+/* ---------- 悬浮圆润规格面板 & 条数面板（挂载在 document.body 的 ShopDropdown 面板） ---------- */
+.sp-dd-panel.ms-scope:has(> :is(.svg-spec-panel, .svg-count-panel)) {
+    padding: 14px;
+    border: 1px solid var(--ms-border);
+    border-radius: 22px;
+    background: color-mix(in srgb, var(--ms-surface) 95%, transparent);
+    box-shadow: var(--ms-shadow-pop);
+    backdrop-filter: blur(18px);
+    -webkit-backdrop-filter: blur(18px);
+    overflow-y: auto;
+    scrollbar-width: thin;
+}
+html.dark .sp-dd-panel.ms-scope:has(> :is(.svg-spec-panel, .svg-count-panel)) {
+    border-color: rgba(255, 255, 255, 0.08);
+    background: rgba(22, 23, 28, 0.94);
+    box-shadow:
+        inset 0 1px 0 rgba(255, 255, 255, 0.045),
+        0 22px 54px rgba(0, 0, 0, 0.62),
+        0 4px 12px rgba(0, 0, 0, 0.42);
+}
+
+.svg-spec-panel {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+}
+.svg-spec-notice:empty {
+    display: none;
+}
+.svg-spec-block {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+.svg-field-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 0 2px;
+}
+.svg-field-head > span {
+    color: var(--ms-muted);
+    font-size: 12px;
+    font-weight: 600;
+}
+.svg-field-head > small {
+    color: var(--ms-faint);
+    font-size: 11px;
+    font-variant-numeric: tabular-nums;
+}
+
+/* 画幅卡片：大圆角、微悬浮、电商绿选中态 */
+.svg-ratio-grid {
+    display: grid;
+    gap: 8px;
+}
+.svg-ratio-card {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    min-height: 62px;
+    padding: 9px 8px 8px;
+    border: 1px solid transparent;
+    border-radius: 16px;
+    background: var(--ms-soft);
+    color: var(--ms-text-2);
+    text-align: center;
+    cursor: pointer;
+    transition:
+        background-color 0.18s var(--ms-ease),
+        border-color 0.18s var(--ms-ease),
+        color 0.18s var(--ms-ease),
+        transform 0.2s var(--ms-ease),
+        box-shadow 0.2s var(--ms-ease);
+}
+.svg-ratio-card:hover {
+    border-color: var(--ms-border-strong);
+    background: var(--ms-hover);
+    color: var(--ms-text);
+    transform: translateY(-1.5px);
+    box-shadow: 0 6px 14px -8px rgba(0, 0, 0, 0.24);
+}
+.svg-ratio-card:active {
+    transform: scale(0.97);
+}
+.svg-ratio-card[data-active] {
+    border-color: color-mix(in srgb, var(--ms-accent) 36%, transparent);
+    background: var(--ms-accent-soft);
+    color: var(--ms-accent-text);
+    box-shadow: 0 6px 16px -10px color-mix(in srgb, var(--ms-accent) 40%, transparent);
+}
+.svg-ratio-frame {
+    display: block;
+    border: 1.6px solid currentColor;
+    border-radius: 4px;
+    opacity: 0.85;
+}
+.svg-ratio-frame.is-auto {
+    width: 15px;
+    height: 15px;
+    border-style: dashed;
+}
+.svg-ratio-card strong {
+    font-size: 12.5px;
+    font-weight: 700;
+    line-height: 1.2;
+    font-variant-numeric: tabular-nums;
+}
+.svg-ratio-card small {
+    max-width: 100%;
+    overflow: hidden;
+    color: var(--ms-muted);
+    font-size: 11px;
+    line-height: 1.2;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+}
+.svg-ratio-card[data-active] small {
+    color: color-mix(in srgb, var(--ms-accent-text) 82%, transparent);
+}
+
+/* 圆润胶囊分段器（清晰度 & 短列表时长） */
+.svg-pill-seg {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    padding: 4px;
+    border-radius: 999px;
+    background: var(--ms-soft);
+}
+.svg-pill-seg button {
+    position: relative;
+    isolation: isolate;
+    flex: 1;
+    height: 32px;
+    padding: 0 10px;
+    border: 0;
+    border-radius: 999px;
+    background: transparent;
+    color: var(--ms-muted);
+    font-size: 12.5px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    cursor: pointer;
+    transition: color 0.18s var(--ms-ease);
+}
+.svg-pill-seg button:hover:not([data-active]) {
+    color: var(--ms-text);
+}
+.svg-pill-seg button[data-active] {
+    color: var(--ms-accent-text);
+}
+.svg-pill-seg button > span {
+    position: relative;
+    z-index: 1;
+}
+.svg-seg-thumb {
+    position: absolute;
+    inset: 0;
+    border-radius: 999px;
+    background: var(--ms-accent-soft);
+    box-shadow:
+        inset 0 0 0 1px color-mix(in srgb, var(--ms-accent) 32%, transparent),
+        0 2px 8px -3px rgba(0, 0, 0, 0.18);
+}
+
+/* 多档位视频时长：圆润胶囊下拉 + 4 列胶囊网格选择 */
+.svg-duration-select {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+.svg-duration-trigger {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    width: 100%;
+    height: 40px;
+    padding: 0 14px;
+    border: 1px solid var(--ms-border);
+    border-radius: 999px;
+    background: var(--ms-soft);
+    color: var(--ms-text);
+    cursor: pointer;
+    transition:
+        background-color 0.18s var(--ms-ease),
+        border-color 0.18s var(--ms-ease),
+        box-shadow 0.2s var(--ms-ease);
+}
+.svg-duration-trigger:hover,
+.svg-duration-trigger[data-open] {
+    border-color: color-mix(in srgb, var(--ms-accent) 42%, var(--ms-border-strong));
+    background: var(--ms-hover);
+}
+.svg-duration-trigger[data-open] {
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--ms-accent) 12%, transparent);
+}
+.svg-duration-trigger-main {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+}
+.svg-duration-trigger-main svg {
+    color: var(--ms-accent-strong);
+}
+.svg-duration-trigger-main strong {
+    font-size: 13px;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+}
+.svg-duration-trigger-meta {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--ms-muted);
+}
+.svg-duration-trigger-meta small {
+    font-size: 11px;
+    color: var(--ms-faint);
+    font-variant-numeric: tabular-nums;
+}
+.svg-duration-caret {
+    transition: transform 0.22s var(--ms-ease);
+}
+.svg-duration-trigger[data-open] .svg-duration-caret {
+    transform: rotate(180deg);
+}
+
+/* 小云雀同款高质感时长滑块：荧光青柠渐变填充轨 + 精密刻度点 + 双环光晕滑块 + 悬浮秒数气泡 */
+.svg-duration-slider {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 13px 13px 9px;
+    border: 1px solid var(--ms-border);
+    border-radius: 16px;
+    background: var(--ms-soft);
+    user-select: none;
+    transition:
+        background-color 0.18s var(--ms-ease),
+        border-color 0.18s var(--ms-ease),
+        box-shadow 0.2s var(--ms-ease);
+}
+.svg-duration-slider:hover,
+.svg-duration-slider[data-active] {
+    border-color: color-mix(in srgb, var(--ms-accent) 34%, var(--ms-border-strong));
+}
+.svg-duration-slider:has(.svg-slider-input:focus-visible),
+.svg-duration-slider[data-dragging] {
+    border-color: color-mix(in srgb, var(--ms-accent) 52%, var(--ms-border-strong));
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--ms-accent) 11%, transparent);
+}
+.svg-slider-stage {
+    position: relative;
+    display: flex;
+    align-items: center;
+    height: 20px;
+    margin: 0 8px;
+}
+.svg-slider-rail {
+    position: relative;
+    width: 100%;
+    height: 6px;
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--ms-text) 9%, transparent);
+    box-shadow: inset 0 1px 2px rgba(15, 23, 42, 0.08);
+    transition: height 0.16s var(--ms-ease);
+}
+html.dark .svg-slider-rail {
+    background: rgba(255, 255, 255, 0.085);
+    box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.42);
+}
+.svg-duration-slider:is(:hover, [data-dragging]) .svg-slider-rail {
+    height: 8px;
+}
+.svg-slider-fill {
+    position: absolute;
+    inset: 0 auto 0 0;
+    border-radius: 999px;
+    background: linear-gradient(90deg, color-mix(in srgb, var(--ms-accent) 76%, #4d8a0c) 0%, var(--ms-accent) 72%, color-mix(in srgb, var(--ms-accent) 82%, #ffffff) 100%);
+    box-shadow: 0 0 10px color-mix(in srgb, var(--ms-accent) 28%, transparent);
+    transition: width 0.18s var(--ms-ease);
+}
+html.dark .svg-slider-fill {
+    background: linear-gradient(90deg, rgba(163, 230, 53, 0.78) 0%, #c5f76a 68%, #e2ff9e 100%);
+    box-shadow: 0 0 14px rgba(197, 247, 106, 0.34);
+}
+.svg-duration-slider[data-dragging] .svg-slider-fill {
+    transition: none;
+}
+.svg-slider-tick {
+    position: absolute;
+    top: 50%;
+    width: 4px;
+    height: 4px;
+    border-radius: 50%;
+    background: color-mix(in srgb, var(--ms-text) 24%, transparent);
+    transform: translate(-50%, -50%);
+    pointer-events: none;
+    transition:
+        background-color 0.16s var(--ms-ease),
+        transform 0.16s var(--ms-ease);
+}
+html.dark .svg-slider-tick {
+    background: rgba(255, 255, 255, 0.24);
+}
+.svg-slider-tick[data-passed] {
+    background: rgba(16, 17, 20, 0.45);
+}
+html:not(.dark) .svg-slider-tick[data-passed] {
+    background: rgba(255, 255, 255, 0.88);
+}
+.svg-slider-thumb-wrap {
+    position: absolute;
+    top: 50%;
+    z-index: 2;
+    width: 18px;
+    height: 18px;
+    transform: translate(-50%, -50%);
+    pointer-events: none;
+    transition: left 0.18s var(--ms-ease);
+}
+.svg-duration-slider[data-dragging] .svg-slider-thumb-wrap {
+    transition: none;
+}
+.svg-slider-thumb {
+    position: relative;
+    display: grid;
+    width: 18px;
+    height: 18px;
+    place-items: center;
+    border: 2px solid var(--ms-accent);
+    border-radius: 50%;
+    background: #ffffff;
+    box-shadow:
+        0 2px 6px rgba(15, 23, 42, 0.2),
+        0 0 0 3px color-mix(in srgb, var(--ms-accent) 16%, transparent);
+    transition:
+        transform 0.18s var(--ms-ease),
+        box-shadow 0.18s var(--ms-ease);
+}
+html.dark .svg-slider-thumb {
+    background: #f7fee7;
+    box-shadow:
+        0 2px 8px rgba(0, 0, 0, 0.52),
+        0 0 0 3px rgba(197, 247, 106, 0.16);
+}
+.svg-slider-thumb::after {
+    content: "";
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--ms-accent-strong);
+    transition: transform 0.18s var(--ms-ease);
+}
+html.dark .svg-slider-thumb::after {
+    background: #12160c;
+}
+.svg-duration-slider:is(:hover, [data-active]) .svg-slider-thumb {
+    transform: scale(1.08);
+    box-shadow:
+        0 3px 10px rgba(0, 0, 0, 0.34),
+        0 0 0 4px color-mix(in srgb, var(--ms-accent) 22%, transparent);
+}
+.svg-duration-slider[data-dragging] .svg-slider-thumb {
+    transform: scale(1.15);
+    box-shadow:
+        0 4px 12px rgba(0, 0, 0, 0.44),
+        0 0 0 5px color-mix(in srgb, var(--ms-accent) 28%, transparent),
+        0 0 16px color-mix(in srgb, var(--ms-accent) 42%, transparent);
+}
+.svg-slider-bubble {
+    position: absolute;
+    bottom: calc(100% + 8px);
+    left: 50%;
+    padding: 2px 8px;
+    border-radius: 999px;
+    background: var(--ms-accent);
+    color: #ffffff;
+    font-size: 11px;
+    font-weight: 700;
+    line-height: 1.45;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+    box-shadow:
+        0 6px 16px -4px rgba(0, 0, 0, 0.32),
+        0 0 0 1px rgba(255, 255, 255, 0.14);
+    opacity: 0;
+    transform: translate(-50%, 4px) scale(0.92);
+    pointer-events: none;
+    transition:
+        opacity 0.16s var(--ms-ease),
+        transform 0.18s var(--ms-ease);
+}
+html.dark .svg-slider-bubble {
+    background: #c5f76a;
+    color: #10130c;
+    box-shadow:
+        0 8px 18px -4px rgba(0, 0, 0, 0.56),
+        0 0 12px rgba(197, 247, 106, 0.3);
+}
+.svg-slider-bubble::after {
+    content: "";
+    position: absolute;
+    top: 100%;
+    left: 50%;
+    width: 6px;
+    height: 6px;
+    margin-top: -3px;
+    border-radius: 1px;
+    background: inherit;
+    transform: translateX(-50%) rotate(45deg);
+}
+.svg-slider-bubble[data-edge="start"]::after {
+    left: 24%;
+}
+.svg-slider-bubble[data-edge="end"]::after {
+    left: 76%;
+}
+.svg-slider-bubble[data-edge="start"] {
+    transform: translate(-24%, 4px) scale(0.92);
+}
+.svg-slider-bubble[data-edge="end"] {
+    transform: translate(-76%, 4px) scale(0.92);
+}
+.svg-slider-bubble[data-visible] {
+    opacity: 1;
+    transform: translate(-50%, 0) scale(1);
+}
+.svg-slider-bubble[data-visible][data-edge="start"] {
+    transform: translate(-24%, 0) scale(1);
+}
+.svg-slider-bubble[data-visible][data-edge="end"] {
+    transform: translate(-76%, 0) scale(1);
+}
+.svg-slider-input {
+    position: absolute;
+    top: -6px;
+    left: -9px;
+    z-index: 3;
+    width: calc(100% + 18px);
+    height: calc(100% + 12px);
+    margin: 0;
+    opacity: 0;
+    cursor: grab;
+    -webkit-appearance: none;
+    appearance: none;
+}
+.svg-slider-input:active {
+    cursor: grabbing;
+}
+.svg-slider-input::-webkit-slider-thumb {
+    width: 18px;
+    height: 18px;
+    -webkit-appearance: none;
+    appearance: none;
+}
+.svg-slider-input::-moz-range-thumb {
+    width: 18px;
+    height: 18px;
+    border: 0;
+}
+.svg-slider-marks {
+    position: relative;
+    height: 18px;
+    margin: 0 8px;
+}
+.svg-slider-mark {
+    position: absolute;
+    top: 0;
+    height: 18px;
+    padding: 0 4px;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--ms-faint);
+    font-size: 11px;
+    font-weight: 600;
+    line-height: 18px;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+    cursor: pointer;
+    transform: translateX(-50%);
+    transition:
+        color 0.15s var(--ms-ease),
+        background-color 0.15s var(--ms-ease);
+}
+.svg-slider-mark[data-align="start"] {
+    transform: translateX(-4px);
+}
+.svg-slider-mark[data-align="end"] {
+    transform: translateX(calc(-100% + 4px));
+}
+.svg-slider-mark:hover {
+    color: var(--ms-text);
+    background: var(--ms-hover);
+}
+.svg-slider-mark[data-active] {
+    color: var(--ms-accent-text);
+    background: var(--ms-accent-soft);
+    font-weight: 700;
+}
+.svg-slider-mark:focus-visible {
+    outline: 2px solid var(--ms-accent-strong);
+    outline-offset: 1px;
+}
+@media (prefers-reduced-motion: reduce) {
+    .svg-slider-fill,
+    .svg-slider-thumb-wrap,
+    .svg-slider-thumb,
+    .svg-slider-bubble {
+        transition: none;
+    }
+}
+.svg-duration-menu {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 6px;
+    max-height: 184px;
+    padding: 8px;
+    overflow-y: auto;
+    border: 1px solid var(--ms-border);
+    border-radius: 18px;
+    background: var(--ms-surface-2);
+    box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.06);
+    scrollbar-width: thin;
+}
+.svg-duration-menu button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
+    height: 32px;
+    padding: 0 6px;
+    border: 1px solid transparent;
+    border-radius: 999px;
+    background: var(--ms-surface);
+    color: var(--ms-text-2);
+    font-size: 12px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    cursor: pointer;
+    transition:
+        background-color 0.15s,
+        border-color 0.15s,
+        color 0.15s,
+        transform 0.16s var(--ms-ease);
+}
+.svg-duration-menu button:hover {
+    border-color: var(--ms-border-strong);
+    background: var(--ms-hover);
+    color: var(--ms-text);
+    transform: translateY(-1px);
+}
+.svg-duration-menu button[data-active] {
+    border-color: color-mix(in srgb, var(--ms-accent) 36%, transparent);
+    background: var(--ms-accent-soft);
+    color: var(--ms-accent-text);
+    font-weight: 700;
+}
+
+/* 圆润开关卡片（生成音频 / 添加水印） */
+.svg-toggles {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+.svg-toggle-card {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    padding: 10px 12px;
+    border: 1px solid transparent;
+    border-radius: 16px;
+    background: var(--ms-soft);
+    text-align: left;
+    cursor: pointer;
+    transition:
+        background-color 0.18s var(--ms-ease),
+        border-color 0.18s var(--ms-ease),
+        transform 0.18s var(--ms-ease);
+}
+.svg-toggle-card:hover {
+    border-color: var(--ms-border);
+    background: var(--ms-hover);
+}
+.svg-toggle-card[data-checked] {
+    border-color: color-mix(in srgb, var(--ms-accent) 24%, transparent);
+}
+.svg-toggle-icon {
+    display: grid;
+    flex: 0 0 32px;
+    width: 32px;
+    height: 32px;
+    place-items: center;
+    border-radius: 999px;
+    background: var(--ms-surface);
+    color: var(--ms-muted);
+    transition:
+        background-color 0.2s var(--ms-ease),
+        color 0.2s var(--ms-ease);
+}
+.svg-toggle-card[data-checked] .svg-toggle-icon {
+    background: var(--ms-accent-soft);
+    color: var(--ms-accent-text);
+}
+.svg-toggle-copy {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-width: 0;
+    gap: 1px;
+}
+.svg-toggle-copy strong {
+    color: var(--ms-text);
+    font-size: 13px;
+    font-weight: 600;
+}
+.svg-toggle-copy small {
+    color: var(--ms-muted);
+    font-size: 11px;
+}
+.svg-toggle-track {
+    position: relative;
+    flex: 0 0 40px;
+    width: 40px;
+    height: 22px;
+    padding: 2px;
+    border-radius: 999px;
+    background: var(--ms-border-strong);
+    transition: background-color 0.22s var(--ms-ease);
+}
+.svg-toggle-card[data-checked] .svg-toggle-track {
+    background: var(--ms-accent);
+}
+.svg-toggle-thumb {
+    display: block;
+    width: 18px;
+    height: 18px;
+    border-radius: 50%;
+    background: #ffffff;
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.25);
+    transition: transform 0.24s var(--ms-ease);
+}
+html.dark .svg-toggle-card[data-checked] .svg-toggle-thumb {
+    background: #121510;
+}
+.svg-toggle-card[data-checked] .svg-toggle-thumb {
+    transform: translateX(18px);
+}
+
+/* 圆润条数选择面板（与图片模式 sp-stepper 同构并全胶囊化） */
+.svg-count-panel {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+.svg-stepper {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 4px;
+    border-radius: 999px;
+    background: var(--ms-soft);
+}
+.svg-stepper button {
+    display: grid;
+    width: 32px;
+    height: 32px;
+    place-items: center;
+    border: 0;
+    border-radius: 999px;
+    background: var(--ms-surface);
+    color: var(--ms-text);
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+    cursor: pointer;
+    transition:
+        background-color 0.16s,
+        transform 0.15s var(--ms-ease);
+}
+.svg-stepper button:hover:not(:disabled) {
+    background: var(--ms-hover);
+    transform: scale(1.04);
+}
+.svg-stepper button:active:not(:disabled) {
+    transform: scale(0.92);
+}
+.svg-stepper button:disabled {
+    opacity: 0.35;
+    cursor: not-allowed;
+}
+.svg-stepper strong {
+    font-size: 18px;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+}
+.svg-count-quick {
+    display: grid;
+    gap: 6px;
+}
+.svg-count-quick button {
+    height: 30px;
+    border: 1px solid transparent;
+    border-radius: 999px;
+    background: var(--ms-soft);
+    color: var(--ms-text-2);
+    font-size: 12px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    cursor: pointer;
+    transition:
+        background-color 0.15s,
+        border-color 0.15s,
+        color 0.15s;
+}
+.svg-count-quick button:hover {
+    background: var(--ms-hover);
+    color: var(--ms-text);
+}
+.svg-count-quick button[data-active] {
+    border-color: color-mix(in srgb, var(--ms-accent) 34%, transparent);
+    background: var(--ms-accent-soft);
+    color: var(--ms-accent-text);
+    font-weight: 700;
+}
+
+.svg-spec-panel :is(button, a):focus-visible,
+.svg-count-panel button:focus-visible {
+    outline: 2px solid var(--ms-accent-strong);
+    outline-offset: 2px;
+}
+
+/* 兜底兼容旧 settings 容器 */
 .svg-settings.wb-shell {
     display: flex;
     flex-direction: column;
     height: auto;
-    padding: var(--space-3);
-    gap: var(--space-4);
+    padding: var(--space-2);
+    gap: var(--space-3);
     background: transparent;
 }
-.svg-settings .wb-section {
-    padding: 0;
-}
-.svg-settings .wb-model-picker-inline {
-    min-width: 0;
-    border: 1px solid var(--ms-border);
-    border-radius: var(--r-lg);
-    background: var(--ms-soft);
-}
-.svg-settings .wb-model-picker-inline > summary {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--space-2);
-    min-height: 40px;
-    padding: var(--space-2) var(--space-3);
-    color: var(--ms-text);
-    font-size: var(--fs-ui);
-    cursor: pointer;
-    list-style: none;
-}
-.svg-settings .wb-model-picker-inline > summary::-webkit-details-marker {
-    display: none;
-}
-.svg-settings .wb-model-picker-inline > summary > span {
-    min-width: 0;
-    overflow-wrap: anywhere;
-}
-.svg-settings .wb-model-picker-inline > summary > svg {
-    flex: 0 0 16px;
-    width: 16px;
-    height: 16px;
-    color: var(--ms-muted);
-}
-.svg-settings .wb-model-picker-inline[open] > summary > svg {
-    transform: rotate(180deg);
-}
-.svg-settings .wb-model-picker-inline > summary:focus-visible,
-.svg-settings .canvas-model-picker-back:focus-visible {
-    outline: 2px solid var(--ms-accent-strong);
-    outline-offset: -2px;
-    border-radius: var(--r-md);
-}
-.svg-settings .canvas-model-picker-menu.is-inline {
-    width: 100%;
-    max-width: 100%;
-    max-height: none;
-    overflow: visible;
-    border-top: 1px solid var(--ms-border);
-}
-.svg-settings .canvas-model-picker-two-pane {
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-1);
-    overflow: visible;
-}
-.svg-settings .canvas-model-picker-model-pane {
-    overflow: visible;
-}
-.svg-settings .canvas-model-picker-back {
-    display: inline-flex;
-    align-self: flex-start;
-    align-items: center;
-    gap: var(--space-2);
-    min-height: 34px;
-    padding-inline: var(--space-2);
-    color: var(--ms-muted);
-    font-size: var(--fs-caption);
-    cursor: pointer;
-}
-.svg-settings .canvas-model-picker-back:hover {
-    color: var(--ms-text);
-}
+
 @media (max-width: 760px) {
     .svg-workspace .wb-gallery-search {
         flex: 1;
@@ -390,16 +1194,14 @@
         flex: 0 0 100%;
         justify-content: flex-end;
     }
-    .svg-spec-label {
-        display: none;
-    }
     .svg-toolbar .wb-submit > span:not(.ant-btn-icon) {
         display: none;
     }
 }
 @media (prefers-reduced-motion: reduce) {
     .svg-composer *,
-    .svg-settings * {
+    .svg-spec-panel *,
+    .svg-count-panel * {
         animation: none;
         transition: none;
     }

@@ -3,8 +3,8 @@ import { IMAGE_WORKFLOW_LIBRARY } from "../src/pages/shop/shop-image-workflow-li
 import { importShopLayers } from "../src/pages/shop/shop-workflow-import";
 import { cloneWorkflowNodes } from "../src/pages/shop/shop-canvas-workflows";
 
-test("120 个电商工作流复制后保留提示词、参考连线，示例图不进入生成参数", () => {
-    expect(IMAGE_WORKFLOW_LIBRARY).toHaveLength(120);
+test("精选电商工作流复制后保留提示词、参考连线，示例图不进入生成参数", () => {
+    expect(IMAGE_WORKFLOW_LIBRARY).toHaveLength(1);
     for (const workflow of IMAGE_WORKFLOW_LIBRARY) {
         const layers = cloneWorkflowNodes(workflow.nodes, true);
         const { nodes, connections } = importShopLayers(layers);

@@ -8,6 +8,18 @@ const maleVoiceHints = /男声|男性|男音|少年|大叔|男青年|青年男|�
 const audioNoiseClause = /(?:[，,、；;]\s*)?(?:可|略|稍|略微)?(?:带|有|加|含|伴|模拟|夹杂)?(?:电话|听筒|对讲机|广播|话筒|扩音|电流|杂音|环境音|环境声|背景音|背景声|背景音乐|车厢|地铁|人群|嘈杂)[^，,。；;！!？?]*/gu;
 const visualClutterBoundary = /(?:身穿|穿着|穿一件|身着|戴着|佩戴|拿着|手持|手里|握着|攥着|站在|坐在|靠在|背景|画面|镜头|正与|正在|刚|脸|眉|眼|头发|长发|短发|马尾|发色|发型|妆容|衣|裙|裤|鞋|包|外套|西装|衬衫|针织)/u;
 const explicitTimbreWords = /音色|声线|清亮|清脆|清澈|甜美|温柔|柔和|干练|低沉|磁性|沙哑|浑厚|偏亮|偏薄|脆亮|醇厚|温暖|沧桑|软糯|冷冽|利落|饱满|清冷|少年感|御姐|低稳/u;
+const alienVoiceRolePattern = /外星|星际|观察员|观测员|外星研究员|母星|碳基|观测日志|高维文明|蓝星特派员/u;
+const earthlingVoiceRolePattern = /地球人|普通年轻人|地球搭档|上班族|宝妈|学生|玩家|普通人/u;
+
+function isAlienVoiceRole(item: { name?: string; description?: string; voicePrompt?: string }): boolean {
+    const name = item.name || "";
+    if (/外星|星际|观察员|观测员|研究员|母星|特派员|alien|zog/iu.test(name)) return true;
+    const descHead = (item.description || "").slice(0, 24);
+    if (earthlingVoiceRolePattern.test(name + descHead) && !/外星|星际|观察员|观测员/u.test(descHead)) {
+        return false;
+    }
+    return alienVoiceRolePattern.test(descHead) || /科幻观察员|降维冷幽默|空灵低频/u.test(item.voicePrompt || "");
+}
 
 function cleanPunctuation(text: string) {
     return text
@@ -98,8 +110,9 @@ function resolvePromptArc(prompt: string, positionRatio: number) {
     return cleanPunctuation(prompt.replace(/(?:开头|起初|前半|一开始)[^，,。；;]*(?:[，,；;]\s*)?/gu, ""));
 }
 
-function inferTimbre(gender: StoryVoiceGender, age: string, profile: string, attitude: string) {
+function inferTimbre(gender: StoryVoiceGender, age: string, profile: string, attitude: string, alien = false) {
     if (explicitTimbreWords.test(profile)) return "";
+    if (alien) return "低沉磁性清冷科幻观察员音色，带微妙空灵低频共鸣与宇宙淡定距离感";
     const mature = /3\d|4\d|三十|四十|中年|职业|干练|客户|主管|老板|经理|姐|御姐|果断|沉稳|威严|严肃|大叔|精英|法官|老师/u.test(age + " " + profile);
     const elder = /5\d|6\d|7\d|五十|六十|七十|阿姨|大妈|奶奶|婆婆|爷爷|大爷|老年|退休|沧桑/u.test(age + " " + profile);
     const young = /1\d|2\d|十几|二十|少女|少年|年轻|青年|女孩|女生|小伙|学生/u.test(age + " " + profile);
@@ -121,7 +134,10 @@ function inferTimbre(gender: StoryVoiceGender, age: string, profile: string, att
     return "";
 }
 
-function actingDirection(attitude: string, line: string) {
+function actingDirection(attitude: string, line: string, alien = false) {
+    if (alien) {
+        return "语速略缓稳健、字正腔圆，像高维观察员一本正经地冷幽默吐槽，在关键词前留精准短促顿挫停顿，情绪克制带淡定嫌弃感，句尾冷静下沉收紧，不浮夸不喊叫不尖细卡通，也不要普通播音腔";
+    }
     const isQuestion = /[？?]\s*[」』”"]*$/u.test(line);
     const isExclaim = /[！!]\s*[」』”"]*$/u.test(line);
     const hasPause = /……|\.\.\./u.test(line);
@@ -150,30 +166,33 @@ function actingDirection(attitude: string, line: string) {
 }
 
 export function initialStoryVoice(item: { name: string; description?: string; voiceGender?: StoryVoiceGender; voicePrompt?: string }): StoryVoice {
-    const gender = detectGender(item);
+    const alien = isAlienVoiceRole(item);
+    const detectedGender = detectGender(item);
+    const gender: StoryVoiceGender = detectedGender || (alien && !femaleVoiceHints.test(item.voicePrompt || "") ? "male" : "");
     const cleaned = item.voicePrompt ? cleanVoicePrompt(item.voicePrompt) : "";
     if (cleaned) return { gender, instructions: cleaned };
     const age = extractAge(item.description || "");
     const persona = extractRolePersona(item.description || "");
-    const timbre = inferTimbre(gender, age, item.description || "", item.description || "");
+    const timbre = inferTimbre(gender, age, item.description || "", item.description || "", alien);
     const composed = /不动声色|沉稳|冷静|克制|威严/u.test(item.description || "");
-    const direction = [age && `声线贴合${age}年龄感`, persona && !persona.includes(age) ? persona : "", timbre, composed ? "情绪克制但有分量，自然语速，句尾收紧" : "情绪自然鲜明，像真实人物对话"].filter(Boolean).join("，");
+    const direction = [age && `声线贴合${age}年龄感`, persona && !persona.includes(age) ? persona : "", timbre, alien ? "语速略缓稳健、字正腔圆，一本正经的冷幽默吐槽感，句尾冷静下沉收紧" : composed ? "情绪克制但有分量，自然语速，句尾收紧" : "情绪自然鲜明，像真实人物对话"].filter(Boolean).join("，");
     return { gender, instructions: direction };
 }
 
 export function studioStoryVoice(item: Parameters<typeof initialStoryVoice>[0] & { voiceText?: string }, plot: string): StoryVoice {
+    const alien = isAlienVoiceRole(item);
     const voice = initialStoryVoice(item);
     const line = (item.voiceText || "").trim();
     const { cue, positionRatio } = extractSpeakingCue(item, plot);
     const resolvedPrompt = resolvePromptArc(voice.instructions, positionRatio);
     const age = extractAge(resolvedPrompt) || extractAge(item.description || "");
     const persona = extractRolePersona(item.description || "");
-    const timbre = inferTimbre(voice.gender, age, resolvedPrompt, [resolvedPrompt, cue, item.description].filter(Boolean).join(" "));
+    const timbre = inferTimbre(voice.gender, age, resolvedPrompt, [resolvedPrompt, cue, item.description].filter(Boolean).join(" "), alien);
     const needsAge = Boolean(age && !resolvedPrompt.includes(age));
     const needsPersona = Boolean(persona && !resolvedPrompt.includes(persona) && (!age || persona !== age));
     const identity = [needsAge ? `${age}角色` : "", needsPersona ? persona : "", timbre].filter(Boolean).join("，");
     const attitude = [resolvedPrompt, cue].filter(Boolean).join("，");
-    const delivery = actingDirection(attitude, line);
+    const delivery = actingDirection(attitude, line, alien);
     const instructions = cleanPunctuation([identity, resolvedPrompt, cue && !resolvedPrompt.includes(cue) ? `当下神态：${cue}` : "", `表演要求：${delivery}`].filter(Boolean).join("。"));
     return {
         gender: voice.gender,
@@ -190,8 +209,17 @@ export function storyVoiceDelivery(protocol: string | undefined, model: string) 
 
 function selectVoicePreset(protocol: string | undefined, voice: StoryVoice) {
     const text = voice.instructions;
+    const isAlien = alienVoiceRolePattern.test(text) || /科幻观察员|降维冷幽默|空灵低频/u.test(text);
     const young = /1\d|2\d|二十|少女|少年|年轻|青年/u.test(text);
     const sharp = /御姐|冷傲|轻佻|霸道|果断|挑衅|干练/u.test(text);
+    if (isAlien) {
+        if (protocol === "doubao-streaming-tts") {
+            return voice.gender === "female" ? "zh_female_gaolengyujie_moon_bigtts" : "zh_male_changtianyi_mars_bigtts";
+        }
+        if (protocol === "minimax-speech") {
+            return voice.gender === "female" ? "female-yujie" : "male-qn-badao";
+        }
+    }
     if (protocol === "minimax-speech") {
         if (voice.gender === "female") return sharp ? "female-yujie" : young ? "female-shaonv" : "female-chengshu";
         if (voice.gender === "male") return sharp ? "male-qn-badao" : young ? "male-qn-qingse" : "male-qn-jingying";

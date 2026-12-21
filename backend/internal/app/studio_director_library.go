@@ -205,7 +205,7 @@ func (setting VideoReplicationSetting) studioCards(p VideoReplicationParameters)
 			add(studioCardID(x[0], x[1]))
 		}
 	}
-	if c.Style == scienceCommerceID {
+	if isScienceCommerceChoice(c) {
 		add(studioCardID("技能", scienceCommerceID))
 	}
 	return out

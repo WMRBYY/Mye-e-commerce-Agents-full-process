@@ -22,7 +22,7 @@ export function useWorkspaceDocumentTitle() {
     const dramaProjectId = slug === "projects" && id && id !== "new" ? id : "";
     const dramaName = useCachedDramaProjectName(dramaProjectId);
     const titleKey = workspacePageTitleKey(pathname);
-    const pageLabel = titleKey ? t(titleKey) : "";
+    const pageLabel = slug === "marketing" ? "营销工作台" : titleKey ? t(titleKey) : "";
     const section = slug === "settings" ? new URLSearchParams(search).get("section") : null;
     const sectionLabel = section ? t(`settings.sections.${section}.label`, { defaultValue: "" }) : "";
     const title = canvasId ? canvasTitle || pageLabel : dramaProjectId ? dramaName || pageLabel : sectionLabel ? `${sectionLabel} · ${pageLabel}` : pageLabel;

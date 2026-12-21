@@ -7,7 +7,8 @@ import { BannerAnnouncementBar } from "@/components/layout/banner-announcement-c
 import { useUserStore } from "@/stores/use-user-store";
 
 const BANNER_AUTO_SLIDE_MS = 7000;
-const BANNER_DISMISS_STORAGE_PREFIX = "yingce.banner-announcements.dismissed";
+const BANNER_LEGACY_DISMISS_STORAGE_PREFIX = "yingce.banner-announcements.dismissed";
+export const BANNER_SESSION_DISMISS_STORAGE_PREFIX = "yingce.banner-announcements.dismissed.session.v2";
 
 export function BannerAnnouncementsSlider() {
     const reducedMotion = useReducedMotion();
@@ -21,12 +22,18 @@ export function BannerAnnouncementsSlider() {
     const { data } = useQuery({
         queryKey: ["active-banner-announcements"],
         queryFn: getActiveBanners,
-        staleTime: 60_000,
+        staleTime: 30_000,
+        refetchOnWindowFocus: true,
         refetchInterval: 3 * 60_000,
     });
 
     const banners = data?.banners || [];
     const fingerprint = bannerFeedFingerprint(banners);
+
+    useEffect(() => {
+        purgeLegacyBannerDismissals(userId);
+    }, [userId]);
+
     useEffect(() => {
         const updateVisibility = () => setPageHidden(document.hidden);
         updateVisibility();
@@ -49,7 +56,8 @@ export function BannerAnnouncementsSlider() {
         }
     }, [banners.length, currentIndex]);
 
-    // 关闭状态按「用户 + 通知快照」记录：后台新增或重新编辑通知后快照变化，通知条会再次出现。
+    // 关闭状态仅在当前浏览器会话（sessionStorage）内有效；新会话/重开页面后长期有效的通知仍会正常出现。
+    // 后台新增或重新编辑通知后快照变化，当前会话也会立即重新显示。
     useEffect(() => {
         setDismissed(fingerprint ? hasBannerDismissal(userId, fingerprint) : false);
     }, [fingerprint, userId]);
@@ -66,7 +74,7 @@ export function BannerAnnouncementsSlider() {
 
     return (
         <div
-            className="w-full shrink-0"
+            className="relative z-20 w-full shrink-0"
             onMouseEnter={() => setHovered(true)}
             onMouseLeave={() => setHovered(false)}
             onFocus={() => setFocused(true)}
@@ -103,12 +111,35 @@ function bannerFeedFingerprint(banners: BannerAnnouncement[]) {
 }
 
 function bannerDismissalKey(userId?: string) {
-    return `${BANNER_DISMISS_STORAGE_PREFIX}.${userId || "anonymous"}`;
+    return `${BANNER_SESSION_DISMISS_STORAGE_PREFIX}.${userId || "anonymous"}`;
+}
+
+function legacyBannerDismissalKey(userId?: string) {
+    return `${BANNER_LEGACY_DISMISS_STORAGE_PREFIX}.${userId || "anonymous"}`;
+}
+
+function purgeLegacyBannerDismissals(userId?: string) {
+    try {
+        localStorage.removeItem(legacyBannerDismissalKey(userId));
+        localStorage.removeItem(legacyBannerDismissalKey("anonymous"));
+    } catch {
+        // 忽略禁用存储或沙箱环境。
+    }
+}
+
+export function clearBannerDismissal(userId?: string) {
+    try {
+        sessionStorage.removeItem(bannerDismissalKey(userId));
+        sessionStorage.removeItem(bannerDismissalKey("anonymous"));
+    } catch {
+        // 忽略禁用存储或沙箱环境。
+    }
+    purgeLegacyBannerDismissals(userId);
 }
 
 function hasBannerDismissal(userId: string | undefined, fingerprint: string) {
     try {
-        return localStorage.getItem(bannerDismissalKey(userId)) === fingerprint;
+        return sessionStorage.getItem(bannerDismissalKey(userId)) === fingerprint;
     } catch {
         return false;
     }
@@ -116,7 +147,7 @@ function hasBannerDismissal(userId: string | undefined, fingerprint: string) {
 
 function rememberBannerDismissal(userId: string | undefined, fingerprint: string) {
     try {
-        localStorage.setItem(bannerDismissalKey(userId), fingerprint);
+        sessionStorage.setItem(bannerDismissalKey(userId), fingerprint);
     } catch {
         // 浏览器禁用存储时仍允许关闭，本次组件生命周期内不会重复出现。
     }

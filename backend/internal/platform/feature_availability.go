@@ -3,7 +3,6 @@ package platform
 import (
 	"encoding/json"
 	"errors"
-	"os"
 	"strings"
 	"time"
 	"yingce/backend/internal/kernel"
@@ -90,10 +89,10 @@ type PublicFeatureAvailability struct {
 }
 
 func DefaultFeatureAvailability() FeatureAvailability {
-	ecommerceEdition := strings.EqualFold(os.Getenv("CANVAS_ECOMMERCE_EDITION"), "true")
+	// 缺少配置时沿用产品默认值。团队空间须由管理员明确开启。
 	return FeatureAvailability{
-		WelcomeEnabled:               !ecommerceEdition,
-		ShortDramaEnabled:            !ecommerceEdition,
+		WelcomeEnabled:               true,
+		ShortDramaEnabled:            true,
 		TaskCenterEnabled:            true,
 		CreditsEnabled:               true,
 		TeamsEnabled:                 false,
@@ -103,10 +102,10 @@ func DefaultFeatureAvailability() FeatureAvailability {
 		SystemPluginsVisibleToUsers:  true,
 		InspirationSourcesVisible:    true,
 		TimelineTranscriptionEnabled: true,
-		ImageWorkbenchEnabled:        ecommerceEdition,
-		VideoWorkbenchEnabled:        ecommerceEdition,
-		EcommerceEnabled:             ecommerceEdition,
-		EcommerceVideoEnabled:        ecommerceEdition,
+		ImageWorkbenchEnabled:        false,
+		VideoWorkbenchEnabled:        false,
+		EcommerceEnabled:             false,
+		EcommerceVideoEnabled:        false,
 		SiteAssistantEnabled:         false,
 		CanvasNodesEnabled: map[string]bool{
 			"image-remove-background":  true,

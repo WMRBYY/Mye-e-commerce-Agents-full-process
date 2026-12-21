@@ -389,6 +389,12 @@ func Context(m Match) string {
 	if p.HeroStyle != "" {
 		out += "高转化首屏开篇策略：" + p.HeroStyle + "。"
 	}
+	if p.StudioStage != "" {
+		out += "商业棚拍舞台与模块节奏：" + p.StudioStage + "。"
+	}
+	if p.FidelityGuard != "" {
+		out += "品类商品一致性红线：" + p.FidelityGuard + "。"
+	}
 	if p.BuyerShareGuide != "" {
 		out += "买家分享/实拍拼贴屏决策（" + p.BuyerShareFit() + "）：" + p.BuyerShareGuide + "。"
 	}

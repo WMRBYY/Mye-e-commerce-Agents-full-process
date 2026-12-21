@@ -9,78 +9,88 @@ function Line({ children, className }: { children: ReactNode; className?: string
     );
 }
 
-export type RailIconName = "home" | "spark" | "detail" | "canvas" | "video" | "batch" | "folder" | "drama" | "image" | "skills" | "assets" | "tasks" | "settings" | "script" | "shop" | "chat" | "plugins";
+export type RailIconName = "home" | "spark" | "detail" | "canvas" | "video" | "batch" | "folder" | "drama" | "image" | "skills" | "assets" | "tasks" | "settings" | "script" | "shop" | "chat" | "plugins" | "hot" | "marketing";
 
 export function RailIcon({ name, className }: { name: RailIconName; className?: string }) {
     switch (name) {
         case "home":
             return (
                 <Line className={className}>
-                    <path d="M3 11.5 12 4l9 7.5M5 10v10a1 1 0 0 0 1 1h4v-6h4v6h4a1 1 0 0 0 1-1V10" />
+                    <path d="M4.5 10.2 10.9 4.6a1.7 1.7 0 0 1 2.2 0l6.4 5.6v8.1a2.2 2.2 0 0 1-2.2 2.2H6.7a2.2 2.2 0 0 1-2.2-2.2z" />
+                    <path d="M9.8 16.5h4.4" />
                 </Line>
             );
         case "spark":
             return (
                 <Line className={className}>
-                    <path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M5.6 18.4l2.1-2.1M16.3 7.7l2.1-2.1" />
+                    <path d="M11 3.5 13 9l5.5 2-5.5 2-2 5.5-2-5.5-5.5-2 5.5-2zM18.5 3v3M17 4.5h3" />
                 </Line>
             );
         case "detail":
             return (
                 <Line className={className}>
-                    <path d="M4 6h16M7 12h10M10 18h4M6 4l2 16m8-16-2 16" />
+                    <rect x="4.8" y="3.5" width="14.4" height="17" rx="2.4" />
+                    <rect x="7.8" y="6.6" width="8.4" height="4.6" rx="1.2" />
+                    <path d="M7.8 14.4h8.4M7.8 17.2h4.8" />
                 </Line>
             );
         case "canvas":
             return (
                 <Line className={className}>
-                    <path d="M4 6h16M4 12h16M4 18h16M6 4v16M18 4v16" />
+                    <rect x="3.8" y="3.8" width="7.1" height="8.4" rx="2" />
+                    <rect x="13.1" y="3.8" width="7.1" height="5.4" rx="1.8" />
+                    <rect x="13.1" y="11.8" width="7.1" height="8.4" rx="2" />
+                    <rect x="3.8" y="14.8" width="7.1" height="5.4" rx="1.8" />
                 </Line>
             );
         case "video":
             return (
                 <Line className={className}>
-                    <path d="M15 10l4.5-2.3a1 1 0 0 1 1.5.9v6.8a1 1 0 0 1-1.5.9L15 14M5 18h8a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2z" />
+                    <rect x="3.5" y="6.3" width="12" height="11.4" rx="2.4" />
+                    <path d="m15.5 10.3 3.9-2.1a.9.9 0 0 1 1.3.8v6a.9.9 0 0 1-1.3.8l-3.9-2.1" />
                 </Line>
             );
         case "batch":
             return (
                 <Line className={className}>
-                    <path d="M3 4h18M3 20h18M3 4v16M21 4v16M3 10h18M9 4v16" />
+                    <rect x="3.8" y="4.2" width="16.4" height="15.6" rx="2.2" />
+                    <path d="M3.8 9.8h16.4M9.4 4.2v15.6" />
                 </Line>
             );
         case "folder":
             return (
                 <Line className={className}>
-                    <path d="M4 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V7z" />
+                    <path d="M3.8 7.5a2.2 2.2 0 0 1 2.2-2.2h3.6a1.8 1.8 0 0 1 1.4.7l1.2 1.4H18a2.2 2.2 0 0 1 2.2 2.2v7.7a2.2 2.2 0 0 1-2.2 2.2H6a2.2 2.2 0 0 1-2.2-2.2z" />
                 </Line>
             );
         case "drama":
             return (
                 <Line className={className}>
-                    <rect x="3" y="7" width="18" height="13" rx="2" />
-                    <path d="m3.5 7 3-4M10 7l3-4M16.5 7l3-4M10.5 11.2l4 2.3-4 2.3z" />
+                    <rect x="3.8" y="5" width="16.4" height="14.5" rx="2.4" />
+                    <path d="M3.8 9.2h16.4M7.8 5l2 4.2M13.8 5l2 4.2" />
+                    <path d="m10.7 12.1 3.4 2-3.4 2z" />
                 </Line>
             );
         case "image":
             return (
                 <Line className={className}>
-                    <rect x="3" y="4" width="18" height="16" rx="2" />
-                    <path d="m3.5 16 5-5 4 4 2.5-2.5 5.5 5.5" />
-                    <circle cx="15.5" cy="8.5" r="1.5" />
+                    <path d="M13.2 4.2H6.4A2.2 2.2 0 0 0 4.2 6.4v11.2a2.2 2.2 0 0 0 2.2 2.2h11.2a2.2 2.2 0 0 0 2.2-2.2v-6.8" />
+                    <path d="m4.6 16.2 4-3.8a1.4 1.4 0 0 1 1.9 0l2.2 2.1 2-1.8a1.4 1.4 0 0 1 1.9 0l2.8 2.6" />
+                    <path d="m18 3 .7 1.8 1.8.7-1.8.7-.7 1.8-.7-1.8-1.8-.7 1.8-.7z" />
                 </Line>
             );
         case "skills":
             return (
                 <Line className={className}>
-                    <path d="M12 3 4 7v10l8 4 8-4V7z" />
-                    <path d="m4 7 8 4 8-4M12 11v10" />
+                    <path d="m12 3.5 7.4 4.2v8.6L12 20.5l-7.4-4.2V7.7z" />
+                    <path d="m4.6 7.7 7.4 4.2 7.4-4.2M12 11.9v8.6" />
                 </Line>
             );
         case "assets":
             return (
                 <Line className={className}>
-                    <path d="M4 8h16v11a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1zM3 5h18v3H3zM10 12h4" />
+                    <rect x="3.8" y="4.6" width="16.4" height="3.8" rx="1.3" />
+                    <path d="M5.2 8.4v9a2.1 2.1 0 0 0 2.1 2.1h9.4a2.1 2.1 0 0 0 2.1-2.1v-9M10 12.5h4" />
                 </Line>
             );
         case "tasks":
@@ -93,27 +103,41 @@ export function RailIcon({ name, className }: { name: RailIconName; className?: 
         case "script":
             return (
                 <Line className={className}>
-                    <path d="M6 3h9l4 4v13a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z" />
-                    <path d="M14 3v5h5M8.5 12h7M8.5 15.5h7M8.5 19h4" />
+                    <rect x="3.8" y="4.5" width="16.4" height="15" rx="2.4" />
+                    <path d="M3.8 8.6h16.4M8.4 4.5v4.1M15.6 4.5v4.1" />
+                    <path d="m10.7 11.7 3.5 2.1-3.5 2.1z" />
+                </Line>
+            );
+        case "hot":
+            return (
+                <Line className={className}>
+                    <path d="M12.3 3.5c.4 2.5 1.9 4.4 3.6 5.9 1.6 1.4 2.6 3.1 2.6 5a6.5 6.5 0 1 1-13 0c0-1.9.8-3.5 2.1-4.8.3 1.3 1.1 2.2 2.2 2.4-.3-2.3.5-5.3 2.5-8.5z" />
+                </Line>
+            );
+        case "marketing":
+            return (
+                <Line className={className}>
+                    <path d="M4.2 10.4a1.8 1.8 0 0 1 1.8-1.8h2.8l6.3-3.5a.8.8 0 0 1 1.2.7v12.4a.8.8 0 0 1-1.2.7l-6.3-3.5H6a1.8 1.8 0 0 1-1.8-1.8z" />
+                    <path d="M19 9.4a3.8 3.8 0 0 1 0 5.2" />
                 </Line>
             );
         case "shop":
             return (
                 <Line className={className}>
-                    <path d="M5 8h14l-1 12H6zM9 8V6a3 3 0 0 1 6 0v2M9.5 12a2.5 2.5 0 0 0 5 0" />
+                    <path d="M5.4 8h13.2l-.9 10.6a2 2 0 0 1-2 1.8H8.3a2 2 0 0 1-2-1.8zM9 8V6.2a3 3 0 0 1 6 0V8M9.6 11.8a2.4 2.4 0 0 0 4.8 0" />
                 </Line>
             );
         case "chat":
             return (
                 <Line className={className}>
-                    <path d="M4 5h16v11H9l-5 4z" />
-                    <path d="M8 9.5h8M8 12.5h5" />
+                    <path d="M6.2 4.6h11.6a2.4 2.4 0 0 1 2.4 2.4v7a2.4 2.4 0 0 1-2.4 2.4H10l-4 3v-3a2.4 2.4 0 0 1-2.2-2.4V7a2.4 2.4 0 0 1 2.4-2.4z" />
+                    <path d="M8.6 9.3h6.8M8.6 12.3h4" />
                 </Line>
             );
         case "plugins":
             return (
                 <Line className={className}>
-                    <path d="M9 3v4M15 3v4M6 7h12v4a6 6 0 0 1-12 0zM12 17v4" />
+                    <path d="M9.2 3.8v3.2M14.8 3.8v3.2M6.6 7h10.8v3.8a5.4 5.4 0 0 1-10.8 0zM12 16.2v4" />
                 </Line>
             );
         case "settings":

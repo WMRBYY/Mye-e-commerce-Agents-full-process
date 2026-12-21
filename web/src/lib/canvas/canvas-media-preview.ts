@@ -12,7 +12,7 @@ export function canvasDirectVideoPosterUrl(source: string) {
     if (libtv) return libtv;
     try {
         const url = new URL(source);
-        if (url.protocol !== "https:" || url.hostname !== "media.example.invalid" || !/\.(mp4|webm|mov|m4v)$/i.test(url.pathname)) return "";
+        if (url.protocol !== "https:" || url.hostname !== "media.meiyeai.cn" || !/\.(mp4|webm|mov|m4v)$/i.test(url.pathname)) return "";
         url.searchParams.set("x-oss-process", "video/snapshot,t_0,f_jpg,w_640,m_fast,ar_auto");
         return url.toString();
     } catch { return ""; }

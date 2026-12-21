@@ -32,6 +32,7 @@ import {
     type VideoReplicationTarget,
     type VideoLinkProgress,
 } from "@/services/api/video-replication";
+import { matchesTargetTrackingRange } from "@/services/api/video-target-tracking";
 import { ApiError } from "@/services/api/request";
 import { logicalModelIDForConfig, modelDisplayName, modelOptionName, resolveModelChannel, selectableModelsByCapability, useEffectiveConfig } from "@/stores/use-config-store";
 import { useUserStore } from "@/stores/use-user-store";
@@ -51,6 +52,25 @@ import { CATEGORY_TARGET, DANCE_KIND, REPLACE_KINDS, replaceKindConfig, replacem
 const MATERIAL_SANITY_MAX = 200;
 
 export type DraftImage = { id: string; slot: string; category: MaterialSlot["category"]; resourceId: string; name: string; previewUrl: string; progress?: number; error?: string; durationMs?: number; canvasNodeId?: string };
+export type CombinationTarget = "product" | "model" | "background";
+
+function inferCombinationTargets(items?: ReadonlyArray<{ category: MaterialSlot["category"] }>, saved?: readonly CombinationTarget[]): CombinationTarget[] {
+    if (saved?.length) return [...new Set(saved)];
+    const found = new Set<CombinationTarget>();
+    for (const item of items || []) {
+        if (item.category === "product_image" || item.category === "product_detail_image" || item.category === "packaging_image") found.add("product");
+        else if (item.category === "model_image") found.add("model");
+        else if (item.category === "background_image") found.add("background");
+    }
+    return found.size ? [...found] : ["product"];
+}
+
+function isCombinationSlotActive(slot: MaterialSlot, enabled: readonly CombinationTarget[]) {
+    if (slot.category === "product_image" || slot.category === "product_detail_image" || slot.category === "packaging_image") return enabled.includes("product");
+    if (slot.category === "model_image") return enabled.includes("model");
+    if (slot.category === "background_image") return enabled.includes("background");
+    return true;
+}
 export type VideoTrim = { startMs: number; endMs: number };
 export type VideoRegions = { frameMs: number; boxes: VideoReplicationRegion[]; trackingId?: string; resourceId?: string; kind?: "product" | "person"; startMs?: number; endMs?: number; previewResourceId?: string };
 export type DraftVideo = { resourceId: string; name: string; previewUrl: string; durationMs: number; width: number; height: number; projectId?: string; uploading?: boolean; progress?: number; sourceLabel?: string; canvasNodeId?: string };
@@ -171,7 +191,9 @@ function nearestRatio(width: number, height: number, ratios: string[], fallback:
 /** 按用户缓存最近一次的作品列表（仅本次打开页面期间），切回商品视频时先展示再刷新。 */
 const galleryCache = new Map<string, VideoReplicationProject[]>();
 
-export function useEcommerceVideo(options?: { draftNamespace: string; identifyProducts?: boolean; onSubmitted?: (project: VideoReplicationProject) => void; canvasLinks?: CanvasVideoLinks; initialKind?: ReplaceKind }) {
+export function useEcommerceVideo(options?: { draftNamespace?: string; identifyProducts?: boolean; preserveAfterSubmit?: boolean; onSubmitted?: (project: VideoReplicationProject) => void; canvasLinks?: CanvasVideoLinks; initialKind?: ReplaceKind }) {
+    const optionsRef = useRef(options);
+    optionsRef.current = options;
     const workspace = options?.draftNamespace || "video";
     const { message, modal } = App.useApp();
     const config = useEffectiveConfig();
@@ -184,6 +206,7 @@ export function useEcommerceVideo(options?: { draftNamespace: string; identifyPr
     const [nodeModel, setNodeModel] = useState(initialDraft?.model || "");
     const [feature, setFeature] = useState<EcommerceVideoFeature>(options?.canvasLinks ? "replace" : initialDraft?.feature || "replace");
     const [kind, setKind] = useState<ReplaceKind>(initialDraft?.kind || options?.initialKind || "product");
+    const [combinationTargets, setCombinationTargets] = useState<CombinationTarget[]>(() => inferCombinationTargets(initialDraft?.images, initialDraft?.combinationTargets));
     const [images, setImages] = useState<DraftImage[]>(() => draftImages(initialDraft, createClientUUID));
     const [video, setVideo] = useState<DraftVideo | null>(() => draftVideo(initialDraft));
     const [linkText, setLinkText] = useState(initialDraft?.linkText || "");
@@ -230,6 +253,10 @@ export function useEcommerceVideo(options?: { draftNamespace: string; identifyPr
     const kindConfig: ReplaceKindConfig = feature === "dance" ? DANCE_KIND : replaceKindConfig(kind);
     // 替换音频时多一个参考音色位（放在「声音」里），提交时与素材一起登记到项目。
     const rhythmUi = kindConfig.audio === "rhythm";
+    const activeKindSlots = useMemo(
+        () => (feature === "replace" && kindConfig.id === "combination" ? kindConfig.slots.filter((slot) => isCombinationSlotActive(slot, combinationTargets)) : kindConfig.slots),
+        [feature, kindConfig.id, kindConfig.slots, combinationTargets],
+    );
     const activeSlots = useMemo<MaterialSlot[]>(
         () =>
             feature === "viral"
@@ -240,9 +267,9 @@ export function useEcommerceVideo(options?: { draftNamespace: string; identifyPr
                       { ...VOICE_SLOT, max: MATERIAL_SANITY_MAX },
                   ]
                 : rhythmUi || audio === "replace"
-                  ? [...kindConfig.slots, VOICE_SLOT]
-                  : kindConfig.slots,
-        [feature, audio, kindConfig.slots, rhythmUi],
+                  ? [...activeKindSlots, VOICE_SLOT]
+                  : activeKindSlots,
+        [feature, audio, activeKindSlots, rhythmUi],
     );
 
     // ---------- 草稿：输入变化后写入本地，刷新后恢复 ----------
@@ -258,7 +285,7 @@ export function useEcommerceVideo(options?: { draftNamespace: string; identifyPr
     const apparel = kind === "clothing" || undefined;
     const precise = kind === "precise-product";
     const sourceRelevant = kind === "product" || kind === "clothing" || precise || (kind === "combination" && hasProductImage);
-    const selected = precise && regions?.boxes.length && regions.resourceId === video?.resourceId && regions.kind === "product" && regions.startMs === (trim?.startMs || 0) && regions.endMs === (trim?.endMs || video?.durationMs) ? regions : null;
+    const selected = precise && regions?.boxes.length && regions.resourceId === video?.resourceId && regions.kind === "product" && matchesTargetTrackingRange(regions, trim, video?.durationMs) ? regions : null;
     const sourceIdentification = useProductIdentification(
         draftOwner,
         video?.resourceId && !video.uploading && (!precise || selected)
@@ -296,7 +323,8 @@ export function useEcommerceVideo(options?: { draftNamespace: string; identifyPr
         setLinkProgress(null);
         setLinkError(null);
         setFeature(draft?.feature || "replace");
-        setKind(draft?.kind || "product");
+        setKind(draft?.kind || options?.initialKind || "product");
+        setCombinationTargets(inferCombinationTargets(draft?.images, draft?.combinationTargets));
         setImages(draftImages(draft, createClientUUID));
         setVideo(draftVideo(draft));
         setLinkText(draft?.linkText || "");
@@ -337,6 +365,7 @@ export function useEcommerceVideo(options?: { draftNamespace: string; identifyPr
                 canvasLinks: canvasLinkSnapshot,
                 feature,
                 kind,
+                combinationTargets,
                 images: images.filter((image) => image.resourceId && !image.error).map(({ slot, category, resourceId, name, durationMs, canvasNodeId }) => ({ slot, category, resourceId, name, durationMs, canvasNodeId })),
                 video: video?.resourceId ? { resourceId: video.resourceId, name: video.name, durationMs: video.durationMs, width: video.width, height: video.height, projectId: video.projectId, canvasNodeId: video.canvasNodeId } : null,
                 linkText,
@@ -375,6 +404,7 @@ export function useEcommerceVideo(options?: { draftNamespace: string; identifyPr
         images,
         keepMusic,
         kind,
+        combinationTargets,
         linkText,
         notes,
         mentions,
@@ -725,58 +755,61 @@ export function useEcommerceVideo(options?: { draftNamespace: string; identifyPr
     const historyRequest = useRef<AbortController | null>(null);
     const latestProjects = useRef(projects);
     latestProjects.current = projects;
-    const syncHistory = useCallback(async (incremental: boolean) => {
-        if (!userId || (incremental && historyRequest.current)) return;
-        historyRequest.current?.abort();
-        const controller = new AbortController();
-        historyRequest.current = controller;
-        const { signal } = controller;
-        const snapshot = latestProjects.current;
-        const commit = (details: Array<VideoReplicationProject | null>) => {
-            if (signal.aborted || ownerRef.current !== draftOwner) return;
-            const incoming = details.filter((item): item is VideoReplicationProject => isGalleryProject(item, workspace));
-            setProjects((current) => mergeHistory(current, snapshot, incoming, incremental, isActiveProject));
-        };
-        try {
-            if (incremental) {
-                const summaries = await listVideoReplicationProjects(signal, undefined, SUMMARY_PAGE_SIZE);
+    const syncHistory = useCallback(
+        async (incremental: boolean) => {
+            if (!userId || (incremental && historyRequest.current)) return;
+            historyRequest.current?.abort();
+            const controller = new AbortController();
+            historyRequest.current = controller;
+            const { signal } = controller;
+            const snapshot = latestProjects.current;
+            const commit = (details: Array<VideoReplicationProject | null>) => {
                 if (signal.aborted || ownerRef.current !== draftOwner) return;
-                const removed = removedHistory(summaries, snapshot, isActiveProject);
-                if (removed.size) setProjects((current) => current.filter((item) => !removed.has(item)));
-                const changes = historyChanges(summaries, snapshot, isActiveProject);
-                // Bound concurrent detail reads. A slow result must not hold back its neighbours.
-                const loadChanged = async () => {
-                    while (!signal.aborted && changes.length) {
-                        const summary = changes.shift()!;
-                        const item = await getVideoReplicationProject(summary.id, signal).catch(() => null);
-                        if (item && item.id === summary.id && !(Date.parse(item.updatedAt) < Date.parse(summary.updatedAt))) commit([item]);
-                    }
-                };
-                await Promise.all(Array.from({ length: Math.min(3, changes.length) }, loadChanged));
-                return;
-            }
-            let details: Array<VideoReplicationProject | null>;
+                const incoming = details.filter((item): item is VideoReplicationProject => isGalleryProject(item, workspace));
+                setProjects((current) => mergeHistory(current, snapshot, incoming, incremental, isActiveProject));
+            };
             try {
-                // 一次请求拿到作品区全部数据（后端已过滤草稿与策划稿）。
-                details = await listVideoReplicationGallery(signal);
-            } catch (error) {
-                // 旧后端没有批量接口时退回「列表 + 逐个详情」。
-                if (!(error instanceof ApiError && error.status === 404)) throw error;
-                const summaries = await listVideoReplicationProjects(signal);
-                details = await Promise.all(summaries.slice(0, HISTORY_PAGE_SIZE).map((item) => getVideoReplicationProject(item.id, signal).catch(() => null)));
+                if (incremental) {
+                    const summaries = await listVideoReplicationProjects(signal, undefined, SUMMARY_PAGE_SIZE);
+                    if (signal.aborted || ownerRef.current !== draftOwner) return;
+                    const removed = removedHistory(summaries, snapshot, isActiveProject);
+                    if (removed.size) setProjects((current) => current.filter((item) => !removed.has(item)));
+                    const changes = historyChanges(summaries, snapshot, isActiveProject);
+                    // Bound concurrent detail reads. A slow result must not hold back its neighbours.
+                    const loadChanged = async () => {
+                        while (!signal.aborted && changes.length) {
+                            const summary = changes.shift()!;
+                            const item = await getVideoReplicationProject(summary.id, signal).catch(() => null);
+                            if (item && item.id === summary.id && !(Date.parse(item.updatedAt) < Date.parse(summary.updatedAt))) commit([item]);
+                        }
+                    };
+                    await Promise.all(Array.from({ length: Math.min(3, changes.length) }, loadChanged));
+                    return;
+                }
+                let details: Array<VideoReplicationProject | null>;
+                try {
+                    // 一次请求拿到作品区全部数据（后端已过滤草稿与策划稿）。
+                    details = await listVideoReplicationGallery(signal);
+                } catch (error) {
+                    // 旧后端没有批量接口时退回「列表 + 逐个详情」。
+                    if (!(error instanceof ApiError && error.status === 404)) throw error;
+                    const summaries = await listVideoReplicationProjects(signal);
+                    details = await Promise.all(summaries.slice(0, HISTORY_PAGE_SIZE).map((item) => getVideoReplicationProject(item.id, signal).catch(() => null)));
+                }
+                // 只展示真正提交过的项目：还停在草稿、没有参考视频的解析草稿不进作品区。
+                // 爆款策划的策划草稿（识别、脚本）不是作品；提交生成后另建的生成项目才进作品区。
+                commit(details);
+            } catch {
+                // 列表刷新失败时保留现有结果，下次轮询再试。
+            } finally {
+                if (historyRequest.current === controller) {
+                    historyRequest.current = null;
+                    if (ownerRef.current === draftOwner) setLoadingProjects(false);
+                }
             }
-            // 只展示真正提交过的项目：还停在草稿、没有参考视频的解析草稿不进作品区。
-            // 爆款策划的策划草稿（识别、脚本）不是作品；提交生成后另建的生成项目才进作品区。
-            commit(details);
-        } catch {
-            // 列表刷新失败时保留现有结果，下次轮询再试。
-        } finally {
-            if (historyRequest.current === controller) {
-                historyRequest.current = null;
-                if (ownerRef.current === draftOwner) setLoadingProjects(false);
-            }
-        }
-    }, [draftOwner, userId, workspace]);
+        },
+        [draftOwner, userId, workspace],
+    );
     const refreshProjects = useCallback(() => syncHistory(false), [syncHistory]);
     useEffect(() => {
         latestProjects.current = galleryCache.get(draftOwner) || [];
@@ -926,13 +959,14 @@ export function useEcommerceVideo(options?: { draftNamespace: string; identifyPr
         if (durationWarning) return durationWarning;
         if (visibleImages.some((image) => image.error)) return "有素材上传失败，请重新上传或移除后再生成";
         if (visibleImages.some((image) => !image.resourceId)) return "素材上传中";
+        if (feature === "replace" && kindConfig.id === "combination" && !combinationTargets.length) return "请至少选择一项要替换的内容（商品、模特或背景）";
         const materialError = replacementMaterialError(kindConfig, visibleImages);
         if (materialError) return materialError;
         for (const slot of kindConfig.slots) {
             if (slot.requires) continue;
             if (kindConfig.id !== "combination" && slot.note.startsWith("限") && !slotImages(slot.key).some((image) => image.category === slot.category && image.resourceId)) return `请上传${slot.label}`;
         }
-        if (kindConfig.lock && (!regions?.trackingId || regions.resourceId !== video?.resourceId || regions.kind !== kindConfig.lock || regions.startMs !== (trim?.startMs || 0) || regions.endMs !== (trim?.endMs || video?.durationMs)))
+        if (kindConfig.lock && (!regions?.trackingId || regions.resourceId !== video?.resourceId || regions.kind !== kindConfig.lock || !matchesTargetTrackingRange(regions, trim, video?.durationMs)))
             return "请先完成目标识别与全片跟踪";
         if (kindConfig.lock && !editMode) return "精准替换需要支持参考视频的模型";
         if (referenceMode.mode === "none") return "所选模型不支持参考图，请换一个模型";
@@ -970,6 +1004,7 @@ export function useEcommerceVideo(options?: { draftNamespace: string; identifyPr
         estimate.label,
         faceConsent,
         kindConfig,
+        combinationTargets,
         maxVoiceAudios,
         notes,
         mentions,
@@ -1157,22 +1192,27 @@ export function useEcommerceVideo(options?: { draftNamespace: string; identifyPr
                     const draftId = await draftProjectRef.current.catch(() => "");
                     if (draftId === projectId) draftProjectRef.current = null;
                 }
-                // 已提交生成：清空参考框里的素材与参考视频（草稿随之清空），提交失败时保留以便重试；模型、比例、说明等设置保留。
-                setImages((current) => {
-                    for (const item of current) if (item.previewUrl.startsWith("blob:")) URL.revokeObjectURL(item.previewUrl);
-                    return [];
-                });
-                setVideo((current) => {
-                    if (current?.previewUrl.startsWith("blob:")) URL.revokeObjectURL(current.previewUrl);
-                    return null;
-                });
-                setTrim(null);
-                setRegions(null);
-                setSubjectHint("");
-                setProductName("");
-                setLinkText("");
+                if (optionsRef.current?.preserveAfterSubmit) {
+                    setVideo((current) => (current ? { ...current, projectId: undefined } : null));
+                    setLinkText("");
+                } else {
+                    // 已提交生成：清空参考框里的素材与参考视频（草稿随之清空），提交失败时保留以便重试；模型、比例、说明等设置保留。
+                    setImages((current) => {
+                        for (const item of current) if (item.previewUrl.startsWith("blob:")) URL.revokeObjectURL(item.previewUrl);
+                        return [];
+                    });
+                    setVideo((current) => {
+                        if (current?.previewUrl.startsWith("blob:")) URL.revokeObjectURL(current.previewUrl);
+                        return null;
+                    });
+                    setTrim(null);
+                    setRegions(null);
+                    setSubjectHint("");
+                    setProductName("");
+                    setLinkText("");
+                }
                 setProjects((current) => [project, ...current.filter((item) => item.id !== project.id)]);
-                options?.onSubmitted?.(project);
+                optionsRef.current?.onSubmitted?.(project);
                 void clearReplicationSubmission(receiptOwner).catch(() => undefined);
                 window.dispatchEvent(new Event("wallet:updated"));
                 message.success("已开始生成，AI 正在分析参考视频");
@@ -1193,10 +1233,40 @@ export function useEcommerceVideo(options?: { draftNamespace: string; identifyPr
     }, [submitSlots, audioMode, buildParameters, draftOwner, ensureDraftProject, estimate.credits, feature, kindConfig, message, missing, notes, mentions, planSeconds, segmentSeconds, targets, video, visibleImages]);
 
     const retrySegment = useCallback(
-        async (project: VideoReplicationProject, prompt: string) => {
-            const failure = project.viralRecovery?.failure;
-            if (!failure) return;
-            const next = await retryViralVideoSegment(project.id, { shotId: failure.shotId, attemptId: failure.attemptId, prompt });
+        async (
+            project: VideoReplicationProject,
+            prompt: string,
+            override?: {
+                shotId: string;
+                attemptId: string;
+                allowCompleted?: boolean;
+                model?: string;
+                logicalModelId?: string;
+                channelId?: string;
+                modelLabel?: string;
+                ratio?: string;
+                resolution?: string;
+            },
+        ) => {
+            const payload = override
+                ? {
+                      shotId: override.shotId,
+                      attemptId: override.attemptId,
+                      prompt,
+                      allowCompleted: override.allowCompleted,
+                      model: override.model,
+                      logicalModelId: override.logicalModelId,
+                      channelId: override.channelId,
+                      modelLabel: override.modelLabel,
+                      ratio: override.ratio,
+                      resolution: override.resolution,
+                  }
+                : (() => {
+                      const failure = project.viralRecovery?.failure;
+                      return failure ? { shotId: failure.shotId, attemptId: failure.attemptId, prompt } : null;
+                  })();
+            if (!payload) return;
+            const next = await retryViralVideoSegment(project.id, payload);
             if (ownerRef.current === draftOwner) setProjects((current) => current.map((item) => (item.id === next.id ? next : item)));
         },
         [draftOwner],
@@ -1218,31 +1288,11 @@ export function useEcommerceVideo(options?: { draftNamespace: string; identifyPr
                 if (project.status === "analyzed" && project.paused && !isVideoGenerationStopped(project) && project.execution && !project.execution.approved) {
                     try {
                         const review = await getReplicationExecution(project.id);
-                        const lines = [
-                            project.parameters.modelLabel || project.parameters.model,
-                            `视频 ${review.videoTasks} 段，约 ${review.videoCredits} 积分。参考图 ${review.imageTasks} 张，约 ${review.imageCredits} 积分。`,
-                            `声音：${({ model_native: "模型生成", keep_original: "保留原声", mute: "静音" } as Record<string, string>)[review.audioMode] || review.audioMode}。`,
-                            `各段直接参考原片时长：${review.referenceSeconds.join("、")} 秒。`,
-                            ...review.warnings,
-                        ];
-                        modal.confirm({
-                            title: "确认复刻方案",
-                            content: lines.filter(Boolean).join(" "),
-                            okText: "确认并生成",
-                            cancelText: "稍后决定",
-                            onOk: async () => {
-                                try {
-                                    const next = await approveReplicationExecution(project.id, review.digest);
-                                    if (ownerRef.current !== draftOwner) return;
-                                    setProjects((current) => [next, ...current.filter((item) => item.id !== next.id)]);
-                                } catch (error) {
-                                    message.error(errorText(error, "确认失败，请重新查看方案"));
-                                    throw error;
-                                }
-                            },
-                        });
+                        const next = await approveReplicationExecution(project.id, review.digest);
+                        if (ownerRef.current !== draftOwner) return;
+                        setProjects((current) => [next, ...current.filter((item) => item.id !== next.id)]);
                     } catch (error) {
-                        message.error(errorText(error, "读取生成方案失败"));
+                        message.error(errorText(error, "继续生成失败，请稍后重试"));
                     }
                     return;
                 }
@@ -1307,44 +1357,52 @@ export function useEcommerceVideo(options?: { draftNamespace: string; identifyPr
         [message, modal, segmentSeconds, draftOwner, publicConfig?.viralRecognizeCredits],
     );
 
-    /** 编辑：把项目的素材与参数载入左侧面板，修改后生成为新作品，原作品保留。 */
+    /** 编辑：把项目的素材与参数载入工作台，修改后生成为新作品，原作品保留。 */
     const edit = useCallback(
-        async (project: VideoReplicationProject, part?: VideoTrim) => {
+        async (project: VideoReplicationProject, part?: VideoTrim, editOptions?: { silent?: boolean }) => {
+            const silent = Boolean(editOptions?.silent);
             const params = project.parameters;
             const mode = params.replaceMode || "product";
             const kindInfo = params.dance ? DANCE_KIND : replaceKindConfig(mode);
             if (kindInfo.comingSoon) {
-                message.warning("功能暂未开放，敬请期待");
-                return;
+                if (!silent) message.warning("功能暂未开放，敬请期待");
+                return false;
             }
-            const originalModel = selectableModelsByCapability(config, "video")
-                .filter(systemModel)
-                .find((model) => (params.logicalModelId ? logicalModelIDForConfig({ ...config, model }) === params.logicalModelId : resolveModelChannel(config, model)?.id === params.channelId && modelOptionName(model) === params.model));
+            const selectableVideoModels = selectableModelsByCapability(config, "video").filter(systemModel);
+            const originalModel =
+                selectableVideoModels.find((model) =>
+                    params.logicalModelId ? logicalModelIDForConfig({ ...config, model }) === params.logicalModelId : resolveModelChannel(config, model)?.id === params.channelId && modelOptionName(model) === params.model,
+                ) || (params.model ? selectableVideoModels.find((model) => modelOptionName(model) === params.model) : undefined);
             if (!originalModel) {
                 if (!selectedModel) {
-                    message.warning("暂无可用的替代视频模型");
-                    return;
+                    if (!silent) message.warning("暂无可用的替代视频模型");
+                    return false;
                 }
-                const useAlternative = await new Promise<boolean>((resolve) =>
-                    modal.confirm({
-                        title: "原作品的模型已不可用",
-                        content: `使用「${modelDisplayName(config, selectedModel)}」载入素材？生成前会按这个模型重新报价。`,
-                        okText: "使用此模型",
-                        cancelText: "取消",
-                        onOk: () => resolve(true),
-                        onCancel: () => resolve(false),
-                    }),
-                );
-                if (!useAlternative) return;
+                if (!silent) {
+                    const useAlternative = await new Promise<boolean>((resolve) =>
+                        modal.confirm({
+                            title: "原作品的模型已不可用",
+                            content: `使用「${modelDisplayName(config, selectedModel)}」载入素材？生成前会按这个模型重新报价。`,
+                            okText: "使用此模型",
+                            cancelText: "取消",
+                            onOk: () => resolve(true),
+                            onCancel: () => resolve(false),
+                        }),
+                    );
+                    if (!useAlternative) return false;
+                }
             }
-            let restored;
+            let restored: { notes: string; bindings: MaterialMention[] };
             try {
                 restored = restoreMaterialMentions(project.prompt || "", project.assets);
             } catch (error) {
-                message.error(errorText(error, "无法恢复作品引用"));
-                return;
+                if (!silent) {
+                    message.error(errorText(error, "无法恢复作品引用"));
+                    return false;
+                }
+                restored = { notes: project.prompt || "", bindings: [] };
             }
-            if (ownerRef.current !== draftOwner) return;
+            if (ownerRef.current !== draftOwner) return false;
             setFeature(params.dance ? "dance" : "replace");
             setModel(originalModel || selectedModel);
             setKind(kindInfo.id);
@@ -1367,6 +1425,7 @@ export function useEcommerceVideo(options?: { draftNamespace: string; identifyPr
                 );
             }
             setImages(nextImages);
+            if (kindInfo.id === "combination") setCombinationTargets(inferCombinationTargets(nextImages));
             const reference = project.assets.find((asset) => asset.category === "reference_video" && asset.isPrimary) || project.assets.find((asset) => asset.category === "reference_video");
             setVideo(reference ? { resourceId: reference.resourceId, name: reference.name, previewUrl: resourceFileUrl(reference.resourceId), durationMs: reference.durationMs, width: reference.width, height: reference.height } : null);
             setNotes(restored.notes);
@@ -1394,10 +1453,31 @@ export function useEcommerceVideo(options?: { draftNamespace: string; identifyPr
             setFaceConsent(Boolean(params.faceConsent));
             if (params.ratio) setRatio(params.ratio);
             if (params.resolution) setResolution(params.resolution);
-            message.info(part ? "已载入选中片段，确认费用后可单独生成。原作品保留。" : "已载入到左侧面板，修改后点击「开始生成」会生成新作品");
+            if (!silent) {
+                message.info(part ? "已载入选中片段，确认费用后可单独生成。原作品保留。" : "已载入素材与配置，可调整后再次生成");
+            }
             return true;
         },
         [draftOwner, message, modal, config, selectedModel, systemModel, setModel],
+    );
+
+    const rename = useCallback(
+        async (project: VideoReplicationProject, nextTitle: string) => {
+            const cleaned = nextTitle.trim();
+            if (!cleaned || cleaned === project.title) return false;
+            try {
+                const updated = await updateVideoReplicationProject(project.id, { title: cleaned });
+                if (ownerRef.current === draftOwner) {
+                    setProjects((current) => current.map((item) => (item.id === project.id ? { ...item, title: updated.title || cleaned } : item)));
+                }
+                message.success("已重命名");
+                return true;
+            } catch (error) {
+                message.error(errorText(error, "重命名失败"));
+                return false;
+            }
+        },
+        [draftOwner, message],
     );
 
     const remove = useCallback(
@@ -1537,6 +1617,7 @@ export function useEcommerceVideo(options?: { draftNamespace: string; identifyPr
             setFeature("replace");
             setKind(config.id);
             setImages(next);
+            if (config.id === "combination") setCombinationTargets(inferCombinationTargets(next));
             setProductName(work.productName || "");
             setAudio("keep");
             setKeepMusic(true);
@@ -1573,8 +1654,11 @@ export function useEcommerceVideo(options?: { draftNamespace: string; identifyPr
         setFeature,
         kind,
         setKind,
+        combinationTargets,
+        setCombinationTargets,
         kindConfig,
         images: visibleImages,
+        allImages: images,
         slotImages,
         addImageFiles,
         addPickedImages,
@@ -1650,6 +1734,7 @@ export function useEcommerceVideo(options?: { draftNamespace: string; identifyPr
         regenerate,
         retrySegment,
         edit,
+        rename,
         remove,
         cancel,
         reset,

@@ -62,6 +62,9 @@ export function VideoGeneratingCard({ project, segment }: { project: VideoReplic
     if (single) steps[1] = "生成视频";
     const spec = [params.ratio, params.resolution?.toUpperCase(), params.modelLabel].filter(Boolean).join(" · ");
     const meta = [progress ? `${progress}%` : "", step === 1 && total > 1 ? t("ecommerceVideo.generating.segmentsDone", { done: Math.min(done, total), total }) : "", t("ecommerceVideo.generating.elapsed", { elapsed })].filter(Boolean).join(" · ");
+    const rawStage = project.status !== "completed" ? project.stage : "";
+    const safeStage = rawStage && /等待确认/.test(rawStage) ? "方案已就绪，正在提交生成" : rawStage;
+    const title = segment?.title || safeStage || (project.status === "analyzing" ? t("ecommerceVideo.generating.queued") : t("ecommerceVideo.generating.running"));
     return (
         <div className="ecv-gen" data-step={step} aria-busy="true">
             <span className="ecv-gen-surface" aria-hidden="true">
@@ -82,9 +85,9 @@ export function VideoGeneratingCard({ project, segment }: { project: VideoReplic
                     <span />
                     <span />
                 </span>
-                <span key={segment?.title ?? project.stage} className="ecv-gen-title" role="status">
+                <span key={title} className="ecv-gen-title" role="status">
                     {/* 再次生成提交前，阶段文案还是上一版的「完整视频已完成」，不能显示在生成中卡片上。 */}
-                    {segment?.title || (project.status !== "completed" && project.stage) || (project.status === "analyzing" ? t("ecommerceVideo.generating.queued") : t("ecommerceVideo.generating.running"))}
+                    {title}
                 </span>
                 <span className="ecv-gen-meta">{meta}</span>
                 <span key={step} className="ecv-gen-hint">

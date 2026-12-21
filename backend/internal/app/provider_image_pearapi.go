@@ -21,7 +21,7 @@ func isPearAPIImage(input canvasGenerationInput) bool {
 		return false
 	}
 	endpoint, err := url.Parse(strings.TrimSpace(input.Config.BaseURL))
-	return err == nil && strings.EqualFold(endpoint.Hostname(), "api.pearapi-ai.relay.example.invalid")
+	return err == nil && strings.EqualFold(endpoint.Hostname(), "api.pearapi.ai")
 }
 
 var pearAPIAspectRatios = []string{"1:1", "2:3", "3:2", "3:4", "4:3", "9:16", "16:9", "21:9", "4:5", "5:4", "1:4", "4:1", "1:8", "8:1"}

@@ -50,7 +50,9 @@ import "./creation-scrollbars.css";
 import { CreationAttachmentThumbnail, CreationMediaPreviewModal } from "./creation-workspace-messages";
 import { HomeSendOrb, HomeUploadTile } from "./home/home-composer-tools";
 
+export { CreationHistoryDrawer } from "./creation-workspace-history";
 export { CreationMessageView } from "./creation-workspace-messages";
+export { CreationEmptyBanner, CreationEmptySuggest, CreationFeaturedWorks } from "./creation-workspace-empty";
 
 const CanvasPromptOptimizerDrawer = lazy(() => import("@/components/canvas/canvas-prompt-optimizer-drawer").then((module) => ({ default: module.CanvasPromptOptimizerDrawer })));
 
@@ -454,15 +456,14 @@ export function CreationComposer(props: ComposerProps) {
         resizeStartRef.current = null;
         if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
     };
-    const composer = (
-        <HoverBorderGradient as="div" duration={2.2} containerClassName={`creation-composer-shell${homeLayout ? " is-home" : ""}`} className="creation-composer-shell-inner">
-            <SpotlightSurface
-                ref={composerRef}
-                className={`creation-chat-composer is-${props.variant}${referenceDragOver ? " is-reference-drag-over" : ""}${composerHeight !== null && props.variant === "thread" ? " is-resized" : ""}`}
-                style={props.variant === "thread" && composerHeight !== null ? { height: composerHeight, maxHeight: "68dvh" } : undefined}
-                contentClassName="contents"
-                spotlightColor="color-mix(in srgb, var(--user-ink) 12%, transparent)"
-                spotlightRadius={280}
+    const innerSurface = (
+        <SpotlightSurface
+            ref={composerRef}
+            className={`creation-chat-composer is-${props.variant}${referenceDragOver ? " is-reference-drag-over" : ""}${composerHeight !== null && props.variant === "thread" ? " is-resized" : ""}`}
+            style={props.variant === "thread" && composerHeight !== null ? { height: composerHeight, maxHeight: "68dvh" } : undefined}
+            contentClassName="contents"
+            spotlightColor={homeLayout ? "transparent" : "color-mix(in srgb, var(--user-ink) 12%, transparent)"}
+            spotlightRadius={homeLayout ? 360 : 280}
                 onDragOver={(event) => {
                     if (!hasCreationReferenceDrop(event.dataTransfer)) return;
                     if (event.defaultPrevented) {
@@ -835,6 +836,15 @@ export function CreationComposer(props: ComposerProps) {
                     }}
                 />
             </SpotlightSurface>
+    );
+    const composer = homeLayout ? (
+        <div className="creation-composer-shell is-home">
+            <span className="home-composer-rim" aria-hidden="true" />
+            <div className="creation-composer-shell-inner">{innerSurface}</div>
+        </div>
+    ) : (
+        <HoverBorderGradient as="div" duration={2.2} containerClassName="creation-composer-shell" className="creation-composer-shell-inner">
+            {innerSurface}
         </HoverBorderGradient>
     );
 

@@ -14,8 +14,7 @@ import (
 )
 
 func TestAPIMartGPTImage2RoutesOnlyAPIMart(t *testing.T) {
-	t.Setenv("CANVAS_APIMART_HOSTS", "api.apimart-ai.relay.example.invalid")
-	input := canvasGenerationInput{Mode: "image", Config: providerConfig{InterfaceType: string(model.ChannelInterfaceOpenAIImage), Model: "gpt-image-2-ext", BaseURL: "https://api.apimart-ai.relay.example.invalid/v1"}}
+	input := canvasGenerationInput{Mode: "image", Config: providerConfig{InterfaceType: string(model.ChannelInterfaceOpenAIImage), Model: "gpt-image-2-ext", BaseURL: "https://api.apimart.ai/v1"}}
 	if !isAPIMartGPTImage2(input) {
 		t.Fatal("APIMart GPT-Image-2 must use its async adapter")
 	}
@@ -84,8 +83,7 @@ func TestAPIMartGPTImage2SubmitsPollsAndDownloads(t *testing.T) {
 }
 
 func TestAPIMartImageCreateLogCapturesArrayTaskID(t *testing.T) {
-	t.Setenv("CANVAS_APIMART_HOSTS", "api.apimart-ai.relay.example.invalid")
-	log := model.ApiCallLog{Capability: "image", RequestKind: "create", Path: "/v1/images/generations", UpstreamURL: "https://api.apimart-ai.relay.example.invalid/v1/images/generations"}
+	log := model.ApiCallLog{Capability: "image", RequestKind: "create", Path: "/v1/images/generations", UpstreamURL: "https://api.apimart.ai/v1/images/generations"}
 	var payload map[string]any
 	if err := json.Unmarshal([]byte(`{"code":200,"data":[{"status":"submitted","task_id":"task-1"}]}`), &payload); err != nil {
 		t.Fatal(err)

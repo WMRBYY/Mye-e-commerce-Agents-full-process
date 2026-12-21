@@ -8,9 +8,9 @@ import { useUserStore } from "@/stores/use-user-store";
 import { CommerceModeGlyph } from "./commerce-rail-icon";
 import "./mode-shell.css";
 
-export const MODE_OPTIONS: Array<{ id: WorkspaceMode; title: string; description: string }> = [
-    { id: "ecommerce", title: "电商模式", description: "换装、详情图、商品视频一站完成" },
-    { id: "drama", title: "短剧模式", description: "剧本、分镜、角色到成片" },
+const MODE_OPTIONS: Array<{ id: Exclude<WorkspaceMode, "drama">; title: string; description: string }> = [
+    { id: "create", title: "创作模式", description: "多模态生成、无限画布与专业技能" },
+    { id: "ecommerce", title: "电商模式", description: "商品视觉、详情精修与短片复刻" },
 ];
 
 export function ModeGlyph({ mode, className }: { mode: WorkspaceMode; className?: string }) {
@@ -32,7 +32,7 @@ export function ModeGlyph({ mode, className }: { mode: WorkspaceMode; className?
     );
 }
 
-/** 品牌区下拉：在创作 / 电商 / 短剧三个模式之间切换，切换后进入该模式的首页。 */
+/** 品牌区下拉：切换创作和电商模式。 */
 export function ModeSwitcher({ trigger, onOpen }: { trigger: (open: boolean) => ReactNode; onOpen?: () => void }) {
     const mode = useWorkspaceModeStore((state) => state.mode);
     const setMode = useWorkspaceModeStore((state) => state.setMode);
@@ -41,7 +41,7 @@ export function ModeSwitcher({ trigger, onOpen }: { trigger: (open: boolean) => 
     const reduced = useReducedMotion();
     const [open, setOpen] = useState(false);
     const root = useRef<HTMLDivElement>(null);
-    const options = MODE_OPTIONS.filter((item) => (item.id === "ecommerce" ? features.ecommerceEnabled !== false : item.id === "drama" ? features.shortDramaEnabled !== false : true));
+    const options = MODE_OPTIONS.filter((item) => item.id !== "ecommerce" || features.ecommerceEnabled !== false);
 
     useEffect(() => {
         if (!open) return;
@@ -77,10 +77,10 @@ export function ModeSwitcher({ trigger, onOpen }: { trigger: (open: boolean) => 
                     <motion.div
                         role="menu"
                         className="ms-switcher-menu"
-                        initial={reduced ? false : { opacity: 0, y: -6, scale: 0.97, filter: "blur(3px)" }}
-                        animate={{ opacity: 1, y: 0, scale: 1, filter: "blur(0px)" }}
-                        exit={reduced ? { opacity: 0 } : { opacity: 0, y: -4, scale: 0.98, filter: "blur(2px)" }}
-                        transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+                        initial={reduced ? false : { opacity: 0, y: -6, scale: 0.97 }}
+                        animate={{ opacity: 1, y: 0, scale: 1 }}
+                        exit={reduced ? { opacity: 0 } : { opacity: 0, y: -4, scale: 0.98 }}
+                        transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
                     >
                         <div className="ms-switcher-menu-title">切换工作模式</div>
                         {options.map((item, index) => {
@@ -121,5 +121,6 @@ export function ModeChevron({ open }: { open: boolean }) {
 }
 
 export function modeTitle(mode: WorkspaceMode) {
-    return MODE_OPTIONS.find((item) => item.id === mode)?.title || "电商模式";
+    if (mode === "drama") return "短剧模式";
+    return MODE_OPTIONS.find((item) => item.id === mode)?.title || "创作模式";
 }

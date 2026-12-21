@@ -77,6 +77,12 @@ func run(ctx context.Context) error {
 	if len(os.Args) == 2 && os.Args[1] == "douyin-migrate" {
 		return database.MigrateDouyin(db)
 	}
+	if len(os.Args) == 2 && os.Args[1] == "marketing-migrate" {
+		return database.MigrateMarketingSchema(db)
+	}
+	if len(os.Args) == 2 && os.Args[1] == "marketing-rollback" {
+		return database.RollbackMarketingSchema(db)
+	}
 	addr := env("CANVAS_BACKEND_ADDR", ":8080")
 	svc := service.New(repo, dataDir)
 	if updaterToken := strings.TrimSpace(os.Getenv("CANVAS_UPDATER_TOKEN")); updaterToken != "" {
@@ -174,6 +180,8 @@ func run(ctx context.Context) error {
 	go svc.CleanupThumbnailStaging()
 	// 预热参考视频链接解析的无头浏览器，避免首个抖音链接承担浏览器冷启动耗时。
 	go svc.WarmVideoLinkParser()
+	// 清理上次服务重启或发布中断留下的孤立分析租约（保留剧情和资产）。
+	go svc.RecoverOrphanedVideoReplicationAnalyses()
 	if backgroundWorkersEnabled {
 		svc.StartWorker()
 		// 启动后回填存量视频的播放副本转码（幂等，无待处理项即退出）。
@@ -208,6 +216,9 @@ func run(ctx context.Context) error {
 		_ = httpServer.Close()
 		shutdownFailures = append(shutdownFailures, fmt.Errorf("关闭 HTTP 服务：%w", err))
 	}
+	analysisDrainCtx, analysisDrainCancel := context.WithTimeout(context.Background(), 90*time.Second)
+	defer analysisDrainCancel()
+	svc.DrainVideoReplicationAnalyses(analysisDrainCtx)
 	workerCtx, workerCancel := context.WithTimeout(context.Background(), workerTimeout)
 	defer workerCancel()
 	if err := svc.StopWorker(workerCtx); err != nil {
@@ -239,6 +250,10 @@ func ensureBuiltinWorkbenchCatalog(svc *service.Service) error {
 }
 
 func redactCanvasSharePath(path string) string {
+	const mediaPrefix = "/api/marketing/device/media/"
+	if strings.HasPrefix(path, mediaPrefix) {
+		return mediaPrefix + ":ticket"
+	}
 	const prefix = "/api/public/canvas-shares/"
 	if !strings.HasPrefix(path, prefix) {
 		return path
@@ -288,13 +303,47 @@ func envDuration(key string, fallback time.Duration) (time.Duration, error) {
 	return parsed, nil
 }
 
-const corsAllowedHeaders = "Accept, Content-Type, Authorization, X-Requested-With, X-Canvas-Scene, X-Idempotency-Key, X-Canvas-Expected-User, X-Canvas-Trace-ID, X-Canvas-Upstream-URL, X-Canvas-Upstream-Format, X-Canvas-Upstream-Base-URL"
+const corsAllowedHeaders = "Accept, Content-Type, Authorization, Range, X-Meiye-Extension-Version, X-Requested-With, X-Canvas-Scene, X-Idempotency-Key, X-Canvas-Expected-User, X-Canvas-Trace-ID, X-Canvas-Upstream-URL, X-Canvas-Upstream-Format, X-Canvas-Upstream-Base-URL"
 
 const corsAllowedMethods = "GET, POST, PUT, PATCH, DELETE, OPTIONS"
 
 type corsPolicy struct {
 	origins  map[string]struct{}
 	allowAny bool
+}
+
+func isMarketingDeviceStatelessCORS(c *gin.Context, origin string) bool {
+	p := c.Request.URL.Path
+	if p != "/api/marketing/devices/confirm" && !strings.HasPrefix(p, "/api/marketing/device/") {
+		return false
+	}
+	lower := strings.ToLower(strings.TrimSpace(origin))
+	if strings.HasPrefix(lower, "chrome-extension://") || strings.HasPrefix(lower, "extension://") {
+		rest := strings.TrimPrefix(strings.TrimPrefix(lower, "chrome-extension://"), "extension://")
+		return rest != "" && !strings.ContainsAny(rest, "/?#")
+	}
+	// 短时 HMAC 签名媒体流只读端点：允许官方创作者后台页面内的隔离内容脚本直接流式拉取字节（不携带任何 Cookie）
+	if strings.HasPrefix(p, "/api/marketing/device/media/") &&
+		(c.Request.Method == http.MethodGet || c.Request.Method == http.MethodHead || c.Request.Method == http.MethodOptions) {
+		for _, host := range []string{
+			"https://creator.douyin.com",
+			"https://creator.xiaohongshu.com",
+			"https://cp.kuaishou.com",
+			"https://channels.weixin.qq.com",
+			"https://member.bilibili.com",
+			"https://studio.youtube.com",
+			"https://www.youtube.com",
+			"https://www.tiktok.com",
+			"https://www.instagram.com",
+			"https://x.com",
+			"https://twitter.com",
+		} {
+			if lower == host {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func cors() (gin.HandlerFunc, error) {
@@ -307,6 +356,11 @@ func cors() (gin.HandlerFunc, error) {
 			// 匿名只读媒体签名接口不依赖 Cookie 鉴权；固定输出 ACAO:* 并省略 Vary: Origin，
 			// 使普通标签加载与带 Origin 的 fetch 共享同一份边缘缓存副本。
 			c.Header("Access-Control-Allow-Origin", "*")
+		} else if origin := strings.TrimSpace(c.GetHeader("Origin")); origin != "" && isMarketingDeviceStatelessCORS(c, origin) {
+			// 营销助手扩展与签名素材流接口完全无状态（仅认一次性配对码、Bearer 设备令牌或 HMAC 媒体票据），不返回 Allow-Credentials。
+			c.Header("Access-Control-Allow-Origin", origin)
+			c.Header("Vary", "Origin, Access-Control-Request-Method, Access-Control-Request-Headers")
+			c.Header("Access-Control-Expose-Headers", "Content-Length, Content-Range, Accept-Ranges, Content-Type, Content-Disposition, X-Request-ID")
 		} else {
 			origin := strings.TrimSpace(c.GetHeader("Origin"))
 			// Referrer-Policy: no-referrer makes browsers send "Origin: null" on

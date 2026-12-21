@@ -223,7 +223,7 @@ func (s *Service) downloadWorkflowOutputsWithPolicy(ctx context.Context, urls []
 
 func runningHubOutputMimeType(rawURL string, declared string) string {
 	declared = strings.TrimSpace(strings.Split(declared, ";")[0])
-	if declared != "" && declared != "application/octet-stream" {
+	if !isGenericOctetStreamMIME(declared) {
 		return declared
 	}
 	pathValue := rawURL

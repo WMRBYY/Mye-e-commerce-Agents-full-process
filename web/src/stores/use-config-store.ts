@@ -639,16 +639,16 @@ export function defaultBaseUrlForApiFormat(apiFormat: ApiCallFormat) {
 }
 
 export function defaultBaseUrlForChannelInterface(interfaceType?: ChannelInterfaceType) {
-    if (interfaceType === "lec-video") return "";
-    if (interfaceType === "nezhagate-seedance-25" || interfaceType === "nezhagate-seedance-25-30s") return "";
+    if (interfaceType === "lec-video") return "https://api.paipu.net";
+    if (interfaceType === "nezhagate-seedance-25" || interfaceType === "nezhagate-seedance-25-30s") return "https://nezhagate.com/v1";
     if (interfaceType === "gemini-veo" || interfaceType === "gemini-image") return GEMINI_BASE_URL;
-    if (interfaceType === "novita-video") return "";
+    if (interfaceType === "novita-video") return "https://api.novita.ai/v3";
     if (interfaceType === "volcengine-ark-agent-plan-image" || interfaceType === "volcengine-ark-agent-plan-video") return "https://ark.cn-beijing.volces.com/api/plan/v3";
     if (interfaceType === "volcengine-ark-image" || interfaceType === "volcengine-ark-video" || interfaceType === "volcengine-ark-seedance-25") return "https://ark.cn-beijing.volces.com/api/v3";
     if (interfaceType === "volcengine-jimeng-image" || interfaceType === "volcengine-jimeng-video") return "https://visual.volcengineapi.com";
     if (interfaceType === "minimax-video") return "https://api.minimaxi.com";
     if (interfaceType === "minimax-speech") return "https://api.minimax.cn";
-    if (interfaceType === "evolink-seed-audio" || interfaceType === "evolink-qwen-audio-tts") return "";
+    if (interfaceType === "evolink-seed-audio" || interfaceType === "evolink-qwen-audio-tts") return "https://api.evolink.ai";
     if (interfaceType === "grok-image" || interfaceType === "newapi" || interfaceType === "newapi-channel-1" || interfaceType === "newapi-channel-2" || interfaceType === "xai-video") return "";
     return OPENAI_BASE_URL;
 }

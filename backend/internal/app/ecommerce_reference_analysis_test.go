@@ -2,12 +2,17 @@ package app
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"fmt"
 	"image"
 	"image/png"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"yingce/backend/internal/model"
@@ -88,9 +93,15 @@ func TestReferenceAnalysisBindsOwnedReceiptAndRejectsStaleOrChangedRatio(t *test
 	if _, err := svc.bindReferenceAnalysis("other", &draft); err == nil {
 		t.Fatal("another owner's analysis accepted")
 	}
+	// User-selected standard ratios (e.g. 9:16, 3:4) are now allowed for smart fill adaptation.
 	draft.AutoPackage.Slots[1].Ratio = "9:16"
+	if _, err := svc.bindReferenceAnalysis("user", &draft); err != nil {
+		t.Fatalf("user-selected ratio should be accepted for smart fill adaptation: %v", err)
+	}
+	// Invalid ratio strings are still rejected.
+	draft.AutoPackage.Slots[1].Ratio = "invalid-ratio"
 	if _, err := svc.bindReferenceAnalysis("user", &draft); err == nil {
-		t.Fatal("ratio drift accepted")
+		t.Fatal("invalid ratio accepted")
 	}
 	draft.AutoPackage.Slots[1].Ratio = "2:3"
 	draft.LayoutReferences[0].ResourceID = "replacement"
@@ -218,5 +229,664 @@ func TestReferenceAnalysisCropPreservesExactPixelHeight(t *testing.T) {
 	resource, err := svc.repo.ResourceForUser("user", id)
 	if err != nil || resource.Width != 8 || resource.Height != bottom-top {
 		t.Fatalf("pixel crop drift: %+v %v", resource, err)
+	}
+}
+
+func TestReferenceAnalysisStartExecutionAcceptsSanitizedPublicTaskInput(t *testing.T) {
+	svc, db, req := executionFixture(t)
+	for _, id := range []string{"product", "layout", "reading"} {
+		saveEcommercePackageFixtureImage(t, svc, db, id, "user")
+	}
+	draft, rec := referenceAnalysisFixture()
+	rawInput, _ := json.Marshal(map[string]any{
+		"mode": "text",
+		"metadata": map[string]any{
+			"source":                            "ecommerce-agent",
+			"stage":                             ecommercePackageRecognitionStage,
+			"ecommerceReferenceAnalysisVersion": 1,
+			"ecommerceDraft":                    draft,
+		},
+		"referenceImages": []map[string]any{
+			{"id": "product", "name": "product", "type": "image/*", "storageKey": "resource:product"},
+			{"id": "layout", "name": "layout", "type": "image/*", "storageKey": "resource:layout"},
+			{"id": "reading", "name": "reading", "type": "image/*", "storageKey": "resource:reading"},
+		},
+	})
+	sanitizedInput := publicTaskInputJSON(string(rawInput))
+	if !strings.Contains(sanitizedInput, `"resourceId":"product"`) || strings.Contains(sanitizedInput, `"storageKey"`) {
+		t.Fatalf("expected sanitized task input with resourceId only, got %s", sanitizedInput)
+	}
+	rawRec, _ := json.Marshal(rec)
+	result, _ := json.Marshal(map[string]any{"text": string(rawRec)})
+	task := model.Task{ID: "sanitized-analysis", UserID: "user", Type: "canvas_text", Status: model.TaskStatusSucceeded, InputJSON: sanitizedInput, ResultJSON: string(result)}
+	if err := db.Create(&task).Error; err != nil {
+		t.Fatal(err)
+	}
+	req.Draft.ImageType = "detail"
+	req.Draft.DetailCreationMode = "reference"
+	req.Draft.ReferenceMode = "detail"
+	req.Draft.References = draft.References
+	req.Draft.LayoutReferences = draft.LayoutReferences
+	two := 2
+	req.Draft.Count = 2
+	req.Draft.DetailScreenCount = &two
+	req.Draft.AutoPackage = &EcommerceAutoPackage{
+		ReferenceAnalysisVersion: 1,
+		ReferenceTaskID:          "sanitized-analysis",
+		Slots: []ecommercePackageSlot{
+			{Kind: "detail", Ratio: "3:4"},
+			{Kind: "detail", Ratio: "3:4"},
+		},
+	}
+	req.Draft.Ratio = "3:4"
+	req.ReferenceImages = []model.EcommerceExecutionReference{
+		{ID: "product", StorageKey: "resource:product"},
+		{ID: "layout", StorageKey: "resource:layout"},
+	}
+	req.Image.Parameters["size"] = "3:4"
+	project, err := svc.StartEcommerceExecution("user", req)
+	if err != nil {
+		t.Fatalf("StartEcommerceExecution rejected sanitized recognition input: %v", err)
+	}
+	var saved EcommerceDraft
+	if err := json.Unmarshal([]byte(project.DraftJSON), &saved); err != nil {
+		t.Fatal(err)
+	}
+	if saved.Execution == nil || len(saved.Execution.ReferenceImages) != 3 {
+		t.Fatalf("expected 3 bound reference images, got %+v", saved.Execution)
+	}
+	wantIDs := []string{"product", "layout", "reading"}
+	for i, want := range wantIDs {
+		got := saved.Execution.ReferenceImages[i]
+		if got.ID != want || got.StorageKey != "resource:"+want {
+			t.Fatalf("reference[%d] = %+v, want id=%s storageKey=resource:%s", i, got, want, want)
+		}
+	}
+	// Mutating product/layout reference order must still be rejected.
+	req.ID = "execution-client-456"
+	req.Draft.References = []EcommerceReference{{ResourceID: "layout", Role: "primary"}}
+	req.Draft.LayoutReferences = []EcommerceReference{{ResourceID: "product", Role: "style"}}
+	if _, err := svc.StartEcommerceExecution("user", req); err == nil {
+		t.Fatal("mutated reference order unexpectedly accepted")
+	}
+}
+
+func TestPublicTaskInputPreservesTwentyFourPackageRecognitionReferences(t *testing.T) {
+	refs := make([]map[string]any, 0, 24)
+	for i := 1; i <= 24; i++ {
+		refID := "ref-" + jsonNumber(i)
+		refs = append(refs, map[string]any{"id": refID, "storageKey": "resource:" + refID, "type": "image/*"})
+	}
+	pkgInput, _ := json.Marshal(map[string]any{
+		"mode":            "text",
+		"metadata":        map[string]any{"source": "ecommerce-agent", "stage": ecommercePackageRecognitionStage},
+		"referenceImages": refs,
+	})
+	var pkgOut map[string]any
+	if err := json.Unmarshal([]byte(publicTaskInputJSON(string(pkgInput))), &pkgOut); err != nil {
+		t.Fatal(err)
+	}
+	pkgRefs, _ := pkgOut["referenceImages"].([]any)
+	if len(pkgRefs) != 24 {
+		t.Fatalf("package-recognition referenceImages length = %d, want 24", len(pkgRefs))
+	}
+	genericInput, _ := json.Marshal(map[string]any{
+		"mode":            "image",
+		"metadata":        map[string]any{"source": "create-page"},
+		"referenceImages": refs,
+	})
+	var genericOut map[string]any
+	if err := json.Unmarshal([]byte(publicTaskInputJSON(string(genericInput))), &genericOut); err != nil {
+		t.Fatal(err)
+	}
+	genericRefs, _ := genericOut["referenceImages"].([]any)
+	if len(genericRefs) != 20 {
+		t.Fatalf("generic referenceImages length = %d, want 20", len(genericRefs))
+	}
+}
+
+func jsonNumber(n int) string {
+	b, _ := json.Marshal(n)
+	return string(b)
+}
+
+func makeThirteenScreenReferenceDraft(ratio string, withTextRegions bool) EcommerceDraft {
+	thirteen := 13
+	slots := make([]ecommercePackageSlot, 0, 13)
+	for i := 0; i < 13; i++ {
+		topPx := i * 1700
+		bottomPx := (i + 1) * 1700
+		screen := &model.EcommerceReferenceScreen{
+			SourceResourceID: "layout-long-1",
+			ScreenIndex:      i + 1,
+			Top:              float64(i) / 13.0,
+			Bottom:           float64(i+1) / 13.0,
+			TopPixel:         &topPx,
+			BottomPixel:      &bottomPx,
+			Width:            1440,
+			Height:           1700,
+			Content:          fmt.Sprintf("第%d屏内容", i+1),
+			Layout:           "居中大标题与产品展示",
+			Visual:           "柔和浅底棚拍光",
+			ProductView:      "whole",
+			BottomJoin:       "浅灰背景自然延续",
+		}
+		if withTextRegions {
+			screen.TextLayerVersion = 1
+			screen.TextRegions = []model.EcommerceReferenceTextRegion{
+				{
+					ID:         fmt.Sprintf("text-%d-1", i+1),
+					SourceText: fmt.Sprintf("标题 %d", i+1),
+					Confidence: 0.987654,
+					Polygon:    [][2]float64{{10, 20}, {200, 20}, {200, 60}, {10, 60}},
+				},
+			}
+		}
+		slots = append(slots, ecommercePackageSlot{
+			Kind:            "detail",
+			Ratio:           ratio,
+			Title:           fmt.Sprintf("卖点%d", i+1),
+			Description:     fmt.Sprintf("展示第%d屏可见细节", i+1),
+			ReferenceScreen: screen,
+		})
+	}
+	return EcommerceDraft{
+		ProductName:        "测试键盘",
+		Platform:           "douyin",
+		Language:           "zh-CN",
+		ImageType:          "detail",
+		ImageModel:         "gpt-image-1",
+		DetailCreationMode: "reference",
+		ReferenceMode:      "detail",
+		Count:              13,
+		Ratio:              ratio,
+		Resolution:         "4K",
+		DetailScreenCount:  &thirteen,
+		References:         []EcommerceReference{{ResourceID: "product-1", Role: "primary"}},
+		LayoutReferences:   []EcommerceReference{{ResourceID: "layout-long-1", Role: "style", Width: 1440, Height: 22100}},
+		AutoPackage: &EcommerceAutoPackage{
+			ReferenceAnalysisVersion: 1,
+			ReferenceTaskID:          "analysis-13",
+			ReferenceSummary:         "13屏测试参考摘要",
+			Slots:                    slots,
+		},
+	}
+}
+
+func TestReferenceDetailPlanningPromptCompactsTextRegions(t *testing.T) {
+	// Case A: Smart-fill mode (ratio != source screen ratio) drops textRegions, polygon, confidence, topPixel, sourceResourceId.
+	smartDraft := makeThirteenScreenReferenceDraft("2448x3264", true)
+	smartPrompt := referenceDetailPlanningPrompt(smartDraft)
+	for _, forbidden := range []string{`"textRegions"`, `"polygon"`, `"confidence"`, `"topPixel"`, `"sourceResourceId"`} {
+		if strings.Contains(smartPrompt, forbidden) {
+			t.Fatalf("smart-fill prompt must not contain %s", forbidden)
+		}
+	}
+	if len(smartDraft.AutoPackage.Slots[0].ReferenceScreen.TextRegions) != 1 || len(smartDraft.AutoPackage.Slots[0].ReferenceScreen.TextRegions[0].Polygon) != 4 {
+		t.Fatal("original draft.AutoPackage.Slots TextRegions was mutated")
+	}
+
+	// Case B: Exact-ratio text-overlay mode keeps id and sourceText only (no polygon/confidence).
+	overlayDraft := makeThirteenScreenReferenceDraft("1440:1700", true)
+	overlayPrompt := referenceDetailPlanningPrompt(overlayDraft)
+	for _, required := range []string{`"textRegions"`, `"id":"text-1-1"`, `"sourceText":"标题 1"`} {
+		if !strings.Contains(overlayPrompt, required) {
+			t.Fatalf("overlay prompt missing %s", required)
+		}
+	}
+	for _, forbidden := range []string{`"polygon"`, `"confidence"`, `"topPixel"`, `"sourceResourceId"`} {
+		if strings.Contains(overlayPrompt, forbidden) {
+			t.Fatalf("overlay prompt must not contain %s", forbidden)
+		}
+	}
+}
+
+func TestReferenceDetailLockedPlanningForcesThinkingOff(t *testing.T) {
+	svc, _, _ := executionFixture(t)
+	draft := makeThirteenScreenReferenceDraft("2448x3264", true)
+	input := map[string]any{"mode": "text", "textOptions": map[string]any{"thinkingLevel": "medium"}}
+	metadata := map[string]any{"source": "ecommerce-agent", "stage": "planning"}
+	prompt, err := svc.prepareReferenceDetailPackage(draft, input, metadata)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if locked, _ := metadata["ecommerceReferenceLockedPlanning"].(bool); !locked {
+		t.Fatal("expected ecommerceReferenceLockedPlanning=true")
+	}
+	if strings.TrimSpace(stringValue(metadata["ecommerceReferenceKnowledge"])) == "" {
+		t.Fatal("expected ecommerceReferenceKnowledge to be populated")
+	}
+	if strings.Contains(prompt, `"polygon"`) || strings.Contains(prompt, `"textRegions"`) {
+		t.Fatal("prepared smart-fill prompt still contained OCR regions")
+	}
+	body := map[string]any{"model": "deepseek-v4.1-flash-1017"}
+	genInput := canvasGenerationInput{
+		Mode:        "text",
+		Config:      providerConfig{Model: "deepseek-v4.1-flash-1017", InterfaceType: "deepseek-chat"},
+		Metadata:    metadata,
+		TextOptions: canvasTextOptions{ThinkingLevel: ThinkingLevelOff},
+	}
+	fields := applyEcommerceRecognitionThinking(body, genInput, "chat-completion")
+	if len(fields) != 1 || fields[0] != "thinking" {
+		t.Fatalf("expected thinking field injection, got %v", fields)
+	}
+	thinkingCfg, _ := body["thinking"].(map[string]interface{})
+	if thinkingCfg["type"] != "disabled" {
+		t.Fatalf("expected thinking.type=disabled, got %#v", body["thinking"])
+	}
+}
+
+func TestRunEcommerceReferencePlanningBatchesMergesThirteenScreens(t *testing.T) {
+	t.Setenv("CANVAS_ALLOWED_PRIVATE_UPSTREAM_HOSTS", "127.0.0.1")
+	var mu sync.Mutex
+	var prompts []string
+	var thinkingTypes []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			t.Errorf("decode request: %v", err)
+			return
+		}
+		thinking, _ := req["thinking"].(map[string]any)
+		tType, _ := thinking["type"].(string)
+		msgs, _ := req["messages"].([]any)
+		userMsg, _ := msgs[0].(map[string]any)
+		promptText, _ := userMsg["content"].(string)
+		mu.Lock()
+		prompts = append(prompts, promptText)
+		thinkingTypes = append(thinkingTypes, tType)
+		mu.Unlock()
+		var start, end int
+		if _, err := fmt.Sscanf(promptText[strings.Index(promptText, "本次只输出第 "):], "本次只输出第 %d–%d 屏：", &start, &end); err != nil {
+			t.Errorf("failed to parse batch range from prompt: %v", err)
+			http.Error(w, "bad prompt", http.StatusBadRequest)
+			return
+		}
+		images := make([]map[string]any, 0, end-start+1)
+		for i := start; i <= end; i++ {
+			images = append(images, map[string]any{
+				"id":               fmt.Sprintf("image-%d", i),
+				"imageType":        "detail",
+				"theme":            fmt.Sprintf("主题%d", i),
+				"mainVisual":       fmt.Sprintf("替换第%d屏主体为黑灰紫键盘", i),
+				"performanceAngle": "可见设计｜展示键盘外观细节",
+				"sceneAdaptation":  "纯细节屏，不额外添加场景",
+				"copy":             fmt.Sprintf("第%d屏标题\n简洁卖点%d", i, i),
+				"bottomJoin":       "深灰渐变自然衔接下一屏",
+			})
+		}
+		planJSON, _ := json.Marshal(map[string]any{
+			"productSummary": "黑灰紫75%键盘",
+			"confirmedFacts": []string{"75%配列"},
+			"uncertainFacts": []string{},
+			"qualityChecks":  []string{"保持真实比例"},
+			"images":         images,
+		})
+		resp, _ := json.Marshal(map[string]any{
+			"choices": []map[string]any{
+				{"message": map[string]any{"content": string(planJSON)}},
+			},
+		})
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write(resp)
+	}))
+	defer server.Close()
+
+	svc, _, _ := executionFixture(t)
+	draft := makeThirteenScreenReferenceDraft("2448x3264", true)
+	input := canvasGenerationInput{
+		Mode:   "text",
+		Prompt: "base",
+		Config: providerConfig{
+			BaseURL:       server.URL,
+			APIKey:        "test-key",
+			Model:         "deepseek-v4.1-flash-1017",
+			InterfaceType: "chat-completion",
+		},
+		TextOptions: canvasTextOptions{ThinkingLevel: ThinkingLevelOff},
+		Metadata: map[string]any{
+			"source":                             "ecommerce-agent",
+			"stage":                              "planning",
+			"ecommerceAgentAdapter":              "workbench-v1",
+			"ecommerceDraft":                     draft,
+			"ecommerceReferenceLockedPlanning":   true,
+			"ecommerceReferenceKnowledge":        "[]",
+			"ecommerceReferenceTextOverlay":      false,
+			"requireDetailProductView":           true,
+			"ecommerceAutoPackage":               true,
+		},
+	}
+	gotDraft, ok := ecommerceReferencePlanningBatchable(input)
+	if !ok {
+		t.Fatal("expected 13-screen locked reference draft to be batchable")
+	}
+	result, err := runEcommerceReferencePlanningBatches(context.Background(), input, gotDraft)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(prompts) != 3 {
+		t.Fatalf("expected 3 parallel batch requests, got %d", len(prompts))
+	}
+	for i, tt := range thinkingTypes {
+		if tt != "disabled" {
+			t.Fatalf("batch %d thinking.type = %q, want disabled", i+1, tt)
+		}
+	}
+	for i, p := range prompts {
+		if !strings.Contains(p, "【全套分屏总览（仅防跨屏重复，本次不输出其他屏）】") {
+			t.Fatalf("batch %d missing whole-set overview", i+1)
+		}
+		if strings.Contains(p, `"polygon"`) || strings.Contains(p, `"textRegions"`) {
+			t.Fatalf("batch %d prompt leaked OCR regions", i+1)
+		}
+	}
+	var merged model.EcommercePlan
+	if err := ecommerceParseJSON(stringValue(result["text"]), &merged); err != nil {
+		t.Fatal(err)
+	}
+	if len(merged.Images) != 13 {
+		t.Fatalf("merged image count = %d, want 13", len(merged.Images))
+	}
+	if merged.ConfirmedFacts == nil || merged.UncertainFacts == nil || merged.QualityChecks == nil {
+		t.Fatalf("merged slices must be non-nil: %+v", merged)
+	}
+	for i, img := range merged.Images {
+		if img.ID != fmt.Sprintf("image-%d", i+1) {
+			t.Fatalf("image[%d].ID = %q, want image-%d", i, img.ID, i+1)
+		}
+	}
+	if err := svc.validateEcommerceWorkbenchPlan("user", input, result, false); err != nil {
+		t.Fatalf("merged plan failed validateEcommerceWorkbenchPlan: %v", err)
+	}
+}
+
+func TestReferenceDetailImagePromptEnforcesProductPaletteAndPlannedSeam(t *testing.T) {
+	two := 2
+	draft := EcommerceDraft{
+		ProductName:        "黑灰紫75%键盘",
+		Platform:           "douyin",
+		Language:           "zh-CN",
+		ImageType:          "detail",
+		ImageModel:         "gpt-image-1",
+		DetailCreationMode: "reference",
+		ReferenceMode:      "detail",
+		Count:              2,
+		Ratio:              "3:4",
+		Resolution:         "4K",
+		Style:              "主底色#14151C，辅色#1F2230，电光紫#7C4DFF点缀，接缝底色#14151C",
+		DetailScreenCount:  &two,
+		References:         []EcommerceReference{{ResourceID: "prod-1", Role: "primary"}},
+		LayoutReferences:   []EcommerceReference{{ResourceID: "layout-1", Role: "style", Width: 1440, Height: 3400}},
+		AutoPackage: &EcommerceAutoPackage{
+			ReferenceAnalysisVersion: 1,
+			ReferenceTaskID:          "analysis-2",
+			Slots:                    []ecommercePackageSlot{{Kind: "detail", Ratio: "3:4"}, {Kind: "detail", Ratio: "3:4"}},
+		},
+	}
+	page1 := model.EcommercePlanTask{
+		ID:         "image-1",
+		ImageType:  "detail",
+		Ratio:      "3:4",
+		BottomJoin: "底部8%平滑收束为统一纯色#14151C，无波浪",
+		ReferenceScreen: &model.EcommerceReferenceScreen{
+			SourceResourceID: "layout-1",
+			ScreenIndex:      1,
+			Width:            1440,
+			Height:           1700,
+			TextLayerVersion: 1,
+			Content:          "首屏高光",
+			Layout:           "居中大标题",
+			Visual:           "暖黄与草绿分区",
+			BottomJoin:       "黄色波浪衔接草绿底",
+			ResourceID:       "crop-1",
+			ProductView:      "whole",
+		},
+	}
+	page2 := model.EcommercePlanTask{
+		ID:          "image-2",
+		ImageType:   "detail",
+		Ratio:       "3:4",
+		Prompt:      "展示键盘细节",
+		Composition: "左右分栏",
+		MainVisual:  "黑灰紫键盘局部",
+		Copy:        "细节尽显",
+		BottomJoin:  "底部8%平滑收束为统一纯色#14151C",
+		ReferenceScreen: &model.EcommerceReferenceScreen{
+			SourceResourceID: "layout-1",
+			ScreenIndex:      2,
+			Width:            1440,
+			Height:           1700,
+			TextLayerVersion: 1,
+			Content:          "细节卖点",
+			Layout:           "左右分栏",
+			Visual:           "暖黄与草绿分区",
+			BottomJoin:       "黄色波浪衔接草绿底",
+			ResourceID:       "crop-2",
+			ProductView:      "detail",
+		},
+	}
+	plan := model.EcommercePlan{Images: []model.EcommercePlanTask{page1, page2}}
+	refs := ecommerceExecutionReferencesForSlot(draft, &page2, 1)
+	prompt := ecommerceExecutionImagePromptForRefs(draft, plan, page2, refs)
+	for _, want := range []string{
+		"【全套商品统一配色（最高优先级，覆盖参考裁片原色）】",
+		"#14151C",
+		"【上边缘衔接】底部8%平滑收束为统一纯色#14151C，无波浪",
+		"【下边缘衔接】底部8%平滑收束为统一纯色#14151C",
+		"【无缝拼接硬性规则】",
+	} {
+		if !strings.Contains(prompt, want) {
+			t.Fatalf("reference detail prompt missing %q\nprompt:\n%s", want, prompt)
+		}
+	}
+	for _, forbidden := range []string{
+		"商品图只决定商品身份，不决定背景色或强调色",
+		"不能据此把整套背景改成商品颜色",
+		"背景与卡片不改",
+		"黄色波浪衔接草绿底",
+		"当前屏空白版式底板",
+	} {
+		if strings.Contains(prompt, forbidden) {
+			t.Fatalf("reference detail prompt must not contain %q\nprompt:\n%s", forbidden, prompt)
+		}
+	}
+}
+
+func TestPackageRecognitionPromptGuardsAgainstPartHallucination(t *testing.T) {
+	svc, _, _ := executionFixture(t)
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, image.NewRGBA(image.Rect(0, 0, 8, 8))); err != nil {
+		t.Fatal(err)
+	}
+	res, err := svc.UploadResourceFile("user", "keyboard.png", int64(buf.Len()), "image", 8, 8, 0, bytes.NewReader(buf.Bytes()), "rec-prod-key")
+	if err != nil {
+		t.Fatal(err)
+	}
+	draft := EcommerceDraft{
+		ImageType:  "detail",
+		Platform:   "douyin",
+		Language:   "zh-CN",
+		Count:      1,
+		References: []EcommerceReference{{ResourceID: res.ID, Role: "primary"}},
+		AutoPackage: &EcommerceAutoPackage{
+			Slots: []ecommercePackageSlot{{Kind: "detail", Ratio: "3:4"}},
+		},
+	}
+	input := map[string]any{"mode": "text"}
+	metadata := map[string]any{"ecommerceDraft": draft}
+	prompt, err := svc.prepareEcommercePackageRecognition("user", input, metadata)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"全套上下屏接缝共用底色色值",
+		"绝不能把印有圆形图案的方形键帽或普通平面按键误判为旋钮",
+		"空格键、机身、面板、包装与角落上的清晰品牌名",
+		"严禁提取或保留任何“AI生成”“含AI生成”",
+	} {
+		if !strings.Contains(prompt, want) {
+			t.Fatalf("package recognition prompt missing %q", want)
+		}
+	}
+}
+
+func TestStripEcommerceAIWatermarksFromRecognitionAndPlan(t *testing.T) {
+	recognized := ecommercePackageRecognition{
+		Product: ecommercePackageProduct{
+			ProductName:  "AI生成圣诞驯鹿毛绒公仔",
+			Category:     "毛绒公仔",
+			PrintedTexts: "含AI生成, MERRY",
+			Claims:       "含AI生成\n柔软亲肤",
+		},
+		Outline: []ecommercePackageOutline{
+			{
+				Title:       "首屏高光",
+				Description: "右上角保留新品标签，去掉含AI生成",
+				ReferenceScreen: &model.EcommerceReferenceScreen{
+					SourceCopy: "豆包AI生成\n萌趣驯鹿",
+				},
+			},
+		},
+	}
+	rawRec, err := json.Marshal(recognized)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res := map[string]any{"text": string(rawRec)}
+	draft := EcommerceDraft{
+		ImageType:  "detail",
+		Platform:   "douyin",
+		Language:   "zh-CN",
+		Count:      1,
+		References: []EcommerceReference{{ResourceID: "p1", Role: "primary"}},
+		AutoPackage: &EcommerceAutoPackage{
+			Slots: []ecommercePackageSlot{{Kind: "detail", Ratio: "3:4"}},
+		},
+	}
+	if err := validateEcommercePackageRecognition(draft, res); err != nil {
+		t.Fatal(err)
+	}
+	var cleaned ecommercePackageRecognition
+	if err := json.Unmarshal([]byte(stringValue(res["text"])), &cleaned); err != nil {
+		t.Fatal(err)
+	}
+	if cleaned.Product.ProductName != "圣诞驯鹿毛绒公仔" {
+		t.Fatalf("productName = %q", cleaned.Product.ProductName)
+	}
+	if cleaned.Product.PrintedTexts != "MERRY" {
+		t.Fatalf("printedTexts = %q", cleaned.Product.PrintedTexts)
+	}
+	if cleaned.Product.Claims != "柔软亲肤" {
+		t.Fatalf("claims = %q", cleaned.Product.Claims)
+	}
+	if strings.Contains(cleaned.Outline[0].ReferenceScreen.SourceCopy, "AI生成") {
+		t.Fatalf("sourceCopy still has watermark: %q", cleaned.Outline[0].ReferenceScreen.SourceCopy)
+	}
+
+	plan := model.EcommercePlan{
+		ProductSummary: "AI生成圣诞驯鹿毛绒公仔",
+		Images: []model.EcommercePlanTask{
+			{
+				Copy: "萌趣驯鹿\n含AI生成\nGenerated by AI",
+				ReferenceCopy: []model.EcommerceReferenceCopy{
+					{ID: "t1", Text: "含AI生成"},
+					{ID: "t2", Text: "萌趣驯鹿"},
+				},
+				Prompt: "展示圣诞驯鹿公仔，角标含AI生成",
+			},
+		},
+	}
+	sanitizeEcommercePlanWatermarks(&plan)
+	if strings.Contains(plan.ProductSummary, "AI生成") {
+		t.Fatalf("productSummary still has watermark: %q", plan.ProductSummary)
+	}
+	if plan.Images[0].Copy != "萌趣驯鹿" {
+		t.Fatalf("copy = %q", plan.Images[0].Copy)
+	}
+	if plan.Images[0].ReferenceCopy[0].Text != "" || plan.Images[0].ReferenceCopy[1].Text != "萌趣驯鹿" {
+		t.Fatalf("referenceCopy = %#v", plan.Images[0].ReferenceCopy)
+	}
+	if strings.Contains(plan.Images[0].Prompt, "AI生成") {
+		t.Fatalf("prompt still has watermark: %q", plan.Images[0].Prompt)
+	}
+}
+
+func TestReferenceSpecScreenWithDiagramKeepsProductPhoto(t *testing.T) {
+	draft := EcommerceDraft{
+		ImageType:          "detail",
+		DetailCreationMode: "reference",
+		ReferenceMode:      "detail",
+		Platform:           "douyin",
+		Language:           "zh-CN",
+		Count:              1,
+		References:         []EcommerceReference{{ResourceID: "reindeer-1", Role: "primary"}},
+		LayoutReferences:   []EcommerceReference{{ResourceID: "layout-1", Role: "layout"}},
+		AutoPackage: &EcommerceAutoPackage{
+			ReferenceAnalysisVersion: 1,
+			ReferenceTaskID:          "analysis-reindeer",
+			Slots:                    []ecommercePackageSlot{{Kind: "detail", Ratio: "3:4"}},
+		},
+	}
+	specPage := model.EcommercePlanTask{
+		ID:         "image-8",
+		ImageType:  "detail",
+		Ratio:      "3:4",
+		MainVisual: "底部放置两只圣诞驯鹿尺寸对比示意图",
+		Prompt:     "在参考版式内替换商品及批准文案；商品内容：底部尺寸示意图",
+		ReferenceScreen: &model.EcommerceReferenceScreen{
+			SourceResourceID: "layout-1",
+			ScreenIndex:      8,
+			Width:            1080,
+			Height:           1440,
+			Content:          "宝贝信息与尺寸规格",
+			Layout:           "上方参数表，下方双款商品示意图",
+			Visual:           "浅米底色卡片",
+			ResourceID:       "crop-8",
+			ProductView:      "none",
+		},
+	}
+	refs := ecommerceExecutionReferencesForSlot(draft, &specPage, 0)
+	foundProduct := false
+	for _, ref := range refs {
+		if ref.ResourceID == "reindeer-1" {
+			foundProduct = true
+		}
+	}
+	if !foundProduct {
+		t.Fatalf("expected product photo reindeer-1 to be kept on spec diagram screen, got %#v", refs)
+	}
+	prompt := ecommerceExecutionImagePromptForRefs(draft, model.EcommercePlan{Images: []model.EcommercePlanTask{specPage}}, specPage, refs)
+	for _, want := range []string{
+		"必须使用输入商品图中的本商品真实外观等比替换",
+		"【严禁AI水印】",
+	} {
+		if !strings.Contains(prompt, want) {
+			t.Fatalf("prompt missing %q\n%s", want, prompt)
+		}
+	}
+	if strings.Contains(prompt, "本屏商品不出镜") {
+		t.Fatalf("spec diagram prompt must not say product is hidden:\n%s", prompt)
+	}
+
+	// Explicit pure icon/text screen without diagram cues still hides the product photo.
+	pureIconPage := model.EcommercePlanTask{
+		ID:         "image-2",
+		ImageType:  "detail",
+		Ratio:      "3:4",
+		MainVisual: "纯图标展示四个服务说明",
+		ReferenceScreen: &model.EcommerceReferenceScreen{
+			SourceResourceID: "layout-1",
+			ScreenIndex:      2,
+			Content:          "纯文字服务说明",
+			Layout:           "四宫格纯图标卡片，商品不出镜",
+			ResourceID:       "crop-2",
+			ProductView:      "none",
+		},
+	}
+	iconRefs := ecommerceExecutionReferencesForSlot(draft, &pureIconPage, 0)
+	for _, ref := range iconRefs {
+		if ref.ResourceID == "reindeer-1" {
+			t.Fatalf("expected pure icon screen to drop product photo, got %#v", iconRefs)
+		}
 	}
 }

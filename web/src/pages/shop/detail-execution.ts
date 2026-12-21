@@ -53,8 +53,14 @@ export function packageProduct(draft: EcommerceDraft): EcommercePackageProduct {
 }
 
 export function withPackageProduct(draft: EcommerceDraft, product: EcommercePackageProduct): EcommerceDraft {
-    const { style, ...fields } = product;
-    return { ...draft, ...fields, stylePrompt: style.trim() };
+    const { style, geometryLock, printedTexts, ...fields } = product;
+    return {
+        ...draft,
+        ...fields,
+        stylePrompt: style.trim(),
+        geometryLock: (geometryLock || "").trim(),
+        printedTexts: (printedTexts || "").trim(),
+    };
 }
 
 export function packageModelOptions(profile: ImageCapabilityConfig | undefined, selectedResolution: string) {
@@ -113,44 +119,63 @@ export function packageSlots(draft: EcommerceDraft, sizes: string[], defaultSize
     return [...create("main", saved.length ? main.length : 5, main, defaultMain), ...create("detail", saved.length ? detail.length : 5, detail, defaultDetail)];
 }
 
-// Keep the measured reference ratio. Unsupported fixed ratios block admission;
-// they must not silently turn every section into a 9:16 poster.
-export function referenceOutputSlots(slots: EcommercePackageSlot[], profile: ImageCapabilityConfig | undefined, sizes: string[], resolution: string) {
-    let error = "";
+export function defaultReferenceOutputRatio(sizes: string[], defaultSize = sizes[0] || "auto") {
+    for (const preferred of ["3:4", "2:3", "9:16", "1:1"]) {
+        const match = sizes.find((value) => imageSizeLabel(value) === preferred);
+        if (match) return match;
+    }
+    return sizes.includes(defaultSize) ? defaultSize : sizes[0] || defaultSize || "auto";
+}
+
+export function resolveReferenceOutputRatio(sizes: string[], defaultSize: string, selectedRatio?: string, allowCustom = false) {
+    if (selectedRatio === "original" && allowCustom) return "original";
+    if (selectedRatio) {
+        if (sizes.includes(selectedRatio)) return selectedRatio;
+        const label = imageSizeLabel(selectedRatio);
+        const byLabel = sizes.find((value) => imageSizeLabel(value) === label);
+        if (byLabel) return byLabel;
+    }
+    return defaultReferenceOutputRatio(sizes, defaultSize);
+}
+
+// Smart aspect-ratio adaptation: maps analyzed reference screens onto the
+// user-selected model-supported ratio so preset-ratio models (e.g. GPT-Image-2)
+// can always generate seamlessly without hard-blocking on arbitrary crop sizes.
+export function referenceOutputSlots(slots: EcommercePackageSlot[], profile: ImageCapabilityConfig | undefined, sizes: string[], resolution: string, selectedRatio?: string) {
+    if (!profile) {
+        return { slots, error: "" };
+    }
     const dimensions = (value: string) => value.split(/[:x]/).map(Number);
-    const mapped = slots.map((slot, index) => {
+    const activeRatio = resolveReferenceOutputRatio(sizes, sizes[0] || "auto", selectedRatio, Boolean(profile.size.allowCustom));
+    const mapped = slots.map((slot) => {
         const screen = slot.referenceScreen;
         const width = screen?.width || 0,
             height = screen?.height || 0;
-        if (!width || !height || !profile) {
-            error ||= "参考分屏尺寸缺失，请重新分析";
-            return slot;
-        }
-        const ratio = width / height;
-        const candidates = sizes.filter((value) => {
-            const [w, h] = dimensions(value);
-            return w > 0 && h > 0 && Math.abs(w / h / ratio - 1) <= 0.02;
-        });
-        let size = candidates.sort((a, b) => {
-            const [aw, ah] = dimensions(a),
-                [bw, bh] = dimensions(b);
-            return Math.abs(aw / ah / ratio - 1) - Math.abs(bw / bh / ratio - 1);
-        })[0];
-        if (!size && profile.size.allowCustom && profile.size.parameter !== "none") {
+        if (activeRatio === "original" && profile.size.allowCustom && profile.size.parameter !== "none" && width > 0 && height > 0) {
+            const ratio = width / height;
+            const exact = sizes
+                .filter((value) => {
+                    const [w, h] = dimensions(value);
+                    return w > 0 && h > 0 && Math.abs(w / h / ratio - 1) <= 0.02;
+                })
+                .sort((a, b) => {
+                    const [aw, ah] = dimensions(a),
+                        [bw, bh] = dimensions(b);
+                    return Math.abs(aw / ah / ratio - 1) - Math.abs(bw / bh / ratio - 1);
+                })[0];
+            if (exact) return { ...slot, ratio: exact };
             if (profile.size.parameter === "aspect_ratio") {
                 const gcd = (a: number, b: number): number => (b === 0 ? a : gcd(b, a % b));
                 const d = gcd(Math.round(width), Math.round(height)) || 1;
-                size = `${Math.round(width) / d}:${Math.round(height) / d}`;
-            } else {
-                const edge = Math.max(0, ...sizes.filter((v) => v.includes("x")).flatMap(dimensions)) || (parseFloat(resolution) || 2) * 1024;
-                const scale = edge / Math.max(width, height);
-                size = `${Math.max(16, Math.round((width * scale) / 16) * 16)}x${Math.max(16, Math.round((height * scale) / 16) * 16)}`;
+                return { ...slot, ratio: `${Math.round(width) / d}:${Math.round(height) / d}` };
             }
+            const edge = Math.max(0, ...sizes.filter((v) => v.includes("x")).flatMap(dimensions)) || (parseFloat(resolution) || 2) * 1024;
+            const scale = edge / Math.max(width, height);
+            return { ...slot, ratio: `${Math.max(16, Math.round((width * scale) / 16) * 16)}x${Math.max(16, Math.round((height * scale) / 16) * 16)}` };
         }
-        if (!size) error ||= `所选模型不支持第 ${index + 1} 屏的参考比例，请更换支持自定义画幅的模型`;
-        return { ...slot, ratio: size || slot.ratio };
+        return { ...slot, ratio: activeRatio === "original" ? defaultReferenceOutputRatio(sizes, sizes[0] || "auto") : activeRatio };
     });
-    return { slots: mapped, error };
+    return { slots: mapped, error: "" };
 }
 
 export function packageReferenceCapacity(config: AiConfig, textModel: string, count: number) {
@@ -220,8 +245,11 @@ export function readPackageRecognition(task: GenerationTask, source: EcommerceDr
     const outline = (
         reference
             ? result.outline.map((entry): EcommercePackageSlot => {
-                  if (!entry.referenceScreen?.width || !entry.referenceScreen.height || !entry.ratio) throw new Error("参考分屏缺少比例，请重新分析");
-                  return { kind: "detail", ratio: entry.ratio, referenceScreen: entry.referenceScreen };
+                  const width = entry.referenceScreen?.width || 0;
+                  const height = entry.referenceScreen?.height || 0;
+                  const ratio = entry.ratio || (width > 0 && height > 0 ? `${width}:${height}` : "");
+                  if (!width || !height || !ratio) throw new Error("参考分屏缺少比例，请重新分析");
+                  return { kind: "detail", ratio, referenceScreen: entry.referenceScreen };
               })
             : slots
     ).map((slot, index) => {

@@ -506,3 +506,95 @@ func TestYTDLPErrorClassification(t *testing.T) {
 		t.Fatalf("playlist first entry = %+v %v", result, err)
 	}
 }
+
+func TestParseWorkStatsAcrossPlatforms(t *testing.T) {
+	// 1. Douyin: play_count=0 must remain nil (never faked as 0), likes/comments/favorites/shares preserved, location anchor skipped
+	dyBody := `{
+		"status_code": 0,
+		"aweme_detail": {
+			"aweme_id": "7430001122334455",
+			"desc": "早秋桑蚕丝衬衫实拍",
+			"create_time": 1730000000,
+			"duration": 18000,
+			"author": {"nickname": "测试店"},
+			"statistics": {
+				"play_count": 0,
+				"digg_count": 88,
+				"comment_count": 12,
+				"collect_count": 25,
+				"share_count": 6
+			},
+			"anchors": [
+				{"title": "杭州西湖", "title_tag": "位置"},
+				{"title": "桑蚕丝通勤衬衫", "title_tag": "商品"}
+			],
+			"video": {
+				"play_addr": {"url_list": ["https://aweme.snssdk.com/play/?v=1"]}
+			}
+		}
+	}`
+	dyRes, err := parseDouyinDetail([]byte(dyBody), "7430001122334455")
+	if err != nil {
+		t.Fatalf("parseDouyinDetail failed: %v", err)
+	}
+	if dyRes.Meta.Stats == nil || dyRes.Meta.Stats.Views != nil {
+		t.Fatalf("expected Douyin play_count=0 to remain nil, got %+v", dyRes.Meta.Stats)
+	}
+	if dyRes.Meta.Stats.Likes == nil || *dyRes.Meta.Stats.Likes != 88 ||
+		dyRes.Meta.Stats.Comments == nil || *dyRes.Meta.Stats.Comments != 12 ||
+		dyRes.Meta.Stats.Favorites == nil || *dyRes.Meta.Stats.Favorites != 25 ||
+		dyRes.Meta.Stats.Shares == nil || *dyRes.Meta.Stats.Shares != 6 {
+		t.Fatalf("unexpected Douyin stats: %+v", dyRes.Meta.Stats)
+	}
+	if dyRes.Meta.ProductName != "桑蚕丝通勤衬衫" {
+		t.Fatalf("expected product anchor '桑蚕丝通勤衬衫', got %q", dyRes.Meta.ProductName)
+	}
+	if dyRes.Meta.PublishedAt == nil || dyRes.Meta.PublishedAt.Unix() != 1730000000 {
+		t.Fatalf("unexpected Douyin PublishedAt: %+v", dyRes.Meta.PublishedAt)
+	}
+
+	// 2. Xiaohongshu: compact count strings like "1.2万" and ms timestamp
+	xhsBody := `<script>window.__INITIAL_STATE__={"noteData":{"data":{"noteData":{"noteId":"68ab2dd1000000001c0045d0","type":"video","title":"小红书测试","time":1730000000000,"interactInfo":{"likedCount":"1.2万","collectedCount":"3,456","commentCount":"89","shareCount":"12"},"user":{"nickName":"博主"},"video":{"capa":{"duration":10},"media":{"stream":{"h265":[{"masterUrl":"https://sns-video-bd.xhscdn.com/clean.mp4"}]}}}}}}}</script>`
+	xhsRes, err := parseXiaohongshuPage([]byte(xhsBody), "68ab2dd1000000001c0045d0")
+	if err != nil {
+		t.Fatalf("parseXiaohongshuPage failed: %v", err)
+	}
+	if xhsRes.Meta.Stats == nil || xhsRes.Meta.Stats.Views != nil {
+		t.Fatalf("expected XHS views nil, got %+v", xhsRes.Meta.Stats)
+	}
+	if xhsRes.Meta.Stats.Likes == nil || *xhsRes.Meta.Stats.Likes != 12000 ||
+		xhsRes.Meta.Stats.Favorites == nil || *xhsRes.Meta.Stats.Favorites != 3456 ||
+		xhsRes.Meta.Stats.Comments == nil || *xhsRes.Meta.Stats.Comments != 89 ||
+		xhsRes.Meta.Stats.Shares == nil || *xhsRes.Meta.Stats.Shares != 12 {
+		t.Fatalf("unexpected XHS stats: %+v", xhsRes.Meta.Stats)
+	}
+	if xhsRes.Meta.PublishedAt == nil || xhsRes.Meta.PublishedAt.Unix() != 1730000000 {
+		t.Fatalf("unexpected XHS PublishedAt: %+v", xhsRes.Meta.PublishedAt)
+	}
+
+	// 3. Kuaishou: optional numeric/string stats
+	ksBody := `<script>window.INIT_STATE = {"x":{"photo":{"caption":"快手测试","photoType":"VIDEO","photoId":"abc1234567","viewCount":"2.5万","likeCount":310,"commentCount":22,"shareCount":5,"timestamp":1730000000000,"mainMvUrls":[{"url":"https://txmov2.a.kwimgs.com/a.mp4"}]}}}</script>`
+	ksRes, err := parseKuaishouPage([]byte(ksBody), "abc1234567")
+	if err != nil {
+		t.Fatalf("parseKuaishouPage failed: %v", err)
+	}
+	if ksRes.Meta.Stats == nil || ksRes.Meta.Stats.Views == nil || *ksRes.Meta.Stats.Views != 25000 ||
+		ksRes.Meta.Stats.Likes == nil || *ksRes.Meta.Stats.Likes != 310 {
+		t.Fatalf("unexpected Kuaishou stats: %+v", ksRes.Meta.Stats)
+	}
+
+	// 4. yt-dlp: view_count, like_count, comment_count, repost_count, timestamp
+	ytRes, err := parseYTDLPOutput([]byte(`{"id":"BV1xx","title":"B站测试","view_count":5400,"like_count":210,"comment_count":18,"repost_count":9,"timestamp":1730000000,"formats":[{"url":"https://upos.bilivideo.com/v.mp4","ext":"mp4"}]}`))
+	if err != nil {
+		t.Fatalf("parseYTDLPOutput failed: %v", err)
+	}
+	if ytRes.Meta.Stats == nil || ytRes.Meta.Stats.Views == nil || *ytRes.Meta.Stats.Views != 5400 ||
+		ytRes.Meta.Stats.Likes == nil || *ytRes.Meta.Stats.Likes != 210 ||
+		ytRes.Meta.Stats.Comments == nil || *ytRes.Meta.Stats.Comments != 18 ||
+		ytRes.Meta.Stats.Shares == nil || *ytRes.Meta.Stats.Shares != 9 {
+		t.Fatalf("unexpected yt-dlp stats: %+v", ytRes.Meta.Stats)
+	}
+	if ytRes.Meta.PublishedAt == nil || ytRes.Meta.PublishedAt.Unix() != 1730000000 {
+		t.Fatalf("unexpected yt-dlp PublishedAt: %+v", ytRes.Meta.PublishedAt)
+	}
+}

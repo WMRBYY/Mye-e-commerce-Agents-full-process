@@ -1,11 +1,12 @@
 import { App, Button, Checkbox, Select } from "antd";
-import { Check, ChevronDown, ChevronRight, Copy, History, Maximize2, Minimize2, Pencil, RefreshCw, Trash2, X } from "lucide-react";
-import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { ChevronDown, ChevronRight, Copy, History, Maximize2, Minimize2, Pencil, RefreshCw, Trash2, X, Check } from "lucide-react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { CanvasResourceMentionTextarea } from "@/components/canvas/canvas-resource-mention-textarea";
 import { ModelPicker } from "@/components/model-picker";
 import { AntTooltip } from "@/components/ui/base/tooltip/ant-tooltip";
 import { CreditStar } from "@/components/ui/credit-star";
 import { AppModal } from "@/components/ui/product/app-modal/app-modal";
+import { VideoPromptMentionText } from "@/components/video-prompt-mention-text";
 import type { CanvasResourceReference } from "@/lib/canvas/canvas-resource-references";
 import { resourceFileUrl } from "@/services/api/resources";
 import { readViralReferenceImages, type ViralPrepareInput, type ViralScript, type ViralScriptShot } from "@/services/api/viral-plan";
@@ -14,31 +15,44 @@ import { useUserStore } from "@/stores/use-user-store";
 import { quoteReplicationTasks } from "./replication-quote";
 import type { EcommerceVideoState } from "./use-ecommerce-video";
 import type { ViralPlan } from "./use-viral-plan";
-import { parseViralScriptEdit, scriptItemCount, VIRAL_DIRECTOR_FIELDS, VIRAL_OVERLAY_POSITIONS, VIRAL_TEXT_FONTS, viralScriptEditText, viralSubtitleSettings, viralVoiceSection } from "./viral-plan-model";
+import { formatShotClockRange, parseViralScriptEdit, scriptItemCount, VIRAL_DIRECTOR_FIELDS, VIRAL_OVERLAY_POSITIONS, VIRAL_TEXT_FONTS, viralScriptEditText, viralSubtitleSettings, viralVoiceSection } from "./viral-plan-model";
 import { useViralPreparation } from "./use-viral-preparation";
 import { ViralProgress } from "./viral-progress";
 import { referenceActive, referenceReady, viralReferenceItems, VIRAL_REFERENCE_KINDS, type ViralReferenceItem } from "./viral-reference-images";
 
-export type ViralMedia = { resourceId: string; label: string; kind: "image" | "audio"; name: string };
+export type ViralMedia = { resourceId: string; label: string; kind: "image" | "audio" | "video"; name: string };
 
-/** 商品图按项目登记顺序编号为 @图片N（与后端提交顺序一致），参考音色编号为 @音频N。 */
-export function useViralMedia(p: ViralPlan): { images: ViralMedia[]; voices: ViralMedia[] } {
+/** 商品图按项目登记顺序编号为 @图片N（与后端提交顺序一致），参考音色编号为 @音频N，参考视频编号为 @视频N。 */
+export function useViralMedia(p: ViralPlan): { images: ViralMedia[]; voices: ViralMedia[]; videos?: ViralMedia[] } {
     return useMemo(() => {
         const assets = p.project?.assets || [];
         const saved = ["product_image", "viral_reference_image"].flatMap((category) => assets.filter((asset) => asset.category === category).sort((a, b) => a.sortOrder - b.sortOrder));
         const source = saved.length ? saved.map((a) => ({ resourceId: a.resourceId, name: a.name })) : p.images.map((i) => ({ resourceId: i.resourceId, name: i.name }));
         const images = source.filter((i) => i.resourceId).map((i, index) => ({ resourceId: i.resourceId, label: `图片${index + 1}`, kind: "image" as const, name: i.name }));
         const studioBatch = p.batches.find((batch) => batch.id === p.selected?.batchId)?.inputs;
-        const savedVoices = p.options.studioFlow && studioBatch?.studioStoryId && studioBatch.voiceResourceIds
-            ? studioBatch.voiceResourceIds.flatMap((id) => {
-                const voice = assets.find((asset) => asset.category === "voice_audio" && asset.resourceId === id);
-                return voice ? [voice] : [];
-            })
-            : p.voices.filter((voice) => voice.resourceId && !voice.error);
+        const savedVoices =
+            p.options.studioFlow && studioBatch?.studioStoryId && studioBatch.voiceResourceIds
+                ? studioBatch.voiceResourceIds.flatMap((id) => {
+                      const voice = assets.find((asset) => asset.category === "voice_audio" && asset.resourceId === id);
+                      return voice ? [voice] : [];
+                  })
+                : p.voices.filter((voice) => voice.resourceId && !voice.error);
         const voices = savedVoices.map((voice, index) => ({
-            resourceId: voice.resourceId, label: `音频${index + 1}`, kind: "audio" as const, name: voice.name,
+            resourceId: voice.resourceId,
+            label: `音频${index + 1}`,
+            kind: "audio" as const,
+            name: voice.name,
         }));
-        return { images, voices };
+        const videos = assets
+            .filter((asset) => asset.category === "reference_video" && asset.resourceId)
+            .sort((a, b) => (Boolean(a.isPrimary) !== Boolean(b.isPrimary) ? (a.isPrimary ? -1 : 1) : a.sortOrder - b.sortOrder))
+            .map((video, index) => ({
+                resourceId: video.resourceId,
+                label: `视频${index + 1}`,
+                kind: "video" as const,
+                name: video.name,
+            }));
+        return { images, voices, videos };
     }, [p.project?.assets, p.images, p.voices, p.options.studioFlow, p.batches, p.selected?.batchId]);
 }
 
@@ -64,22 +78,9 @@ function viralMentionReference(m: ViralMedia): CanvasResourceReference {
     };
 }
 
-/** 只读展示：把 @图片N / @音频N 渲染成带缩略图的引用标签。 */
+/** 只读展示：把 @图片N / @视频N / @音频N 渲染成小云雀风格缩略图+文字标签。 */
 export function MentionText({ text, media }: { text: string; media: ViralMedia[] }) {
-    const parts = text.split(/(@(?:图片|音频)\d+)/g);
-    return (
-        <>
-            {parts.map((part, i) => {
-                const hit = part.startsWith("@") ? media.find((m) => `@${m.label}` === part) : undefined;
-                if (!hit) return <Fragment key={i}>{part}</Fragment>;
-                return (
-                    <span key={i} className="vp-mention-chip" data-kind={hit.kind}>
-                        {hit.kind === "image" ? <img src={resourceFileUrl(hit.resourceId)} alt="" /> : <span aria-hidden>♪</span>}@{hit.label}
-                    </span>
-                );
-            })}
-        </>
-    );
+    return <VideoPromptMentionText text={text} items={media} />;
 }
 
 function MentionField({ value, onChange, references, placeholder, minRows = 1 }: { value: string; onChange: (v: string) => void; references: CanvasResourceReference[]; placeholder?: string; minRows?: number }) {
@@ -137,8 +138,8 @@ function ShotLine({ shot, media, action }: { shot: ViralScriptShot; media: Viral
     return (
         <li className="vp-shot">
             <div className="flex items-center gap-2">
-                <span className="vp-shot-time">
-                    {shot.start}–{shot.end}s
+                <span className="vp-shot-time" title={`${shot.start}–${shot.end}秒`}>
+                    {formatShotClockRange(shot.start, shot.end)} · {Number((shot.end - shot.start).toFixed(1))}s
                 </span>
                 {action}
             </div>
@@ -407,7 +408,7 @@ export function ViralScriptPanel({ p, open, onClose, compact, onRegenerate, onPr
                                             ) : null}
                                         </>
                                     ) : (
-                                        <ScriptBody script={selected} media={[...media.images, ...scriptVoices]} />
+                                        <ScriptBody script={selected} media={[...media.images, ...(media.videos || []), ...scriptVoices]} />
                                     )}
                                 </div>
                             </section>
@@ -706,7 +707,8 @@ export function ViralPreviewModal({
         // Media capacities and timings are checked against the prepared execution
         // plan by the server; raw draft counts may differ after model adaptation.
         if (prompts.some((value) => value.includes("【未选用参考图："))) return "请重新选用提示词引用的参考图，或删除该引用";
-        if (prompts.some((value) => [...value.matchAll(/@图片(\d+)/g)].some((match) => Number(match[1]) > imageCount))) return "提示词引用了未选中的图片，请检查图片编号";
+        const serverExpandedMode = prepared?.executionMode === "text_to_video" || prepared?.executionMode === "image_to_video";
+        if (!serverExpandedMode && prompts.some((value) => [...value.matchAll(/@图片(\d+)/g)].some((match) => Number(match[1]) > imageCount))) return "提示词引用了未选中的图片，请检查图片编号";
         if (missingReferenceCount && !allowMissingReferences) return "请补齐分镜参考图，或确认继续生成";
         if (contextLoading) return "Agent 正在识别已选参考图";
         if (currentContext?.error) return "参考图识别失败，请重试或取消选用";
@@ -875,6 +877,24 @@ export function ViralPreviewModal({
                             复制
                         </Button>
                     </div>
+                    {prepared?.executionMode ? (
+                        <p className="vp-muted" data-testid="viral-adapt-summary" role="status">
+                            生成模式：
+                            {prepared.executionMode === "image_to_video"
+                                ? "首帧/尾帧接力（I2V）"
+                                : prepared.executionMode === "text_to_video"
+                                  ? "文字描述生成（T2V）"
+                                  : "多图参考生成"}
+                            {" · "}
+                            {prepared.usesFfmpegCompose ? `自动拼接（${prepared.stitchReason || `${segments.length} 段合成`}）` : "单段直出"}
+                            {" · "}
+                            {prepared.audioDelivery === "tts_voiceover"
+                                ? "声音：后期 TTS 配音合成"
+                                : prepared.audioDelivery === "mute"
+                                  ? "声音：无声画面"
+                                  : "声音：模型原生声音"}
+                        </p>
+                    ) : null}
                     {prepared?.adjustments.length ? (
                         <p className="vp-muted" role="status">
                             {prepared.adjustments.join("；")}

@@ -36,6 +36,7 @@ func (s *Service) replicationDictation(cfg ecommerceProviderConfig, language, pr
 	if !omni && !videoReplicationUsesInlineMedia(cfg) {
 		return nil, "当前渠道不支持听写，请选择支持音视频输入的模型或语音识别服务"
 	}
+	cfg = replicationFastVisionConfig(cfg, "asr", 2048)
 	cfg.TextTimeout = 4 * time.Minute
 	return func(ctx context.Context, wavPath string) ([]timelineTranscriptionSegment, string, error) {
 		durationMs := duration

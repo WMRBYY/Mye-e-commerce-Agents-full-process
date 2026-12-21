@@ -75,7 +75,7 @@ function DramaHome() {
                         </motion.span>
                     </AnimatePresence>
                 </h1>
-                <p className="sp-sub">写下故事灵感，用画布助手拆剧本、定角色、出分镜；在画布中生成图片和视频。</p>
+                <p className="sp-sub">写下故事灵感，用画布助手拆剧本、定角色、出分镜；关闭画布后可在对话中生成图片和视频。</p>
 
                 <motion.div className="sp-hero-composer" initial={{ opacity: 0, y: 14 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.12, duration: 0.45 }}>
                     <DramaComposer seed={seed} />

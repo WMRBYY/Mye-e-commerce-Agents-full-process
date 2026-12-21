@@ -640,7 +640,14 @@ var ecommerceCategoryTerms = map[string][]string{
 	"pet":       {"宠物"},
 }
 
-var ecommerceProductTerms = []string{"榨汁机", "搅拌机", "破壁机", "奶瓶", "奶嘴", "耳机", "手机", "键盘", "手表", "连衣裙", "女装", "外套", "鞋", "沙发", "家具", "台灯", "扫地", "吸尘器", "净化器", "加湿器", "洗面奶", "口红", "香水", "咖啡", "零食", "马桶"}
+var ecommerceProductTerms = []string{
+	"榨汁机", "搅拌机", "破壁机", "奶瓶", "奶嘴", "耳机", "手机", "键盘", "手表",
+	"连衣裙", "女装", "外套", "鞋", "沙发", "家具", "台灯", "扫地", "吸尘器",
+	"净化器", "加湿器", "洗面奶", "口红", "香水", "咖啡", "零食", "马桶",
+	"水杯", "保温杯", "吸管杯", "随行杯", "咖啡杯", "护肤", "面霜", "精华",
+	"电动牙刷", "冲牙器", "露营", "背包", "宠物玩具", "猫粮", "狗粮",
+	"充电宝", "收纳",
+}
 
 func ecommerceKnowledgeTerms(category, query string) []string {
 	terms := append([]string{}, ecommerceCategoryTerms[category]...)

@@ -59,6 +59,7 @@ func (s *Service) StudioCatalog() (*StudioCatalog, error) {
 
 func (catalog *StudioCatalog) analysisContext(p viralStudioChoices) (string, error) {
 	var result []string
+	scienceInjected := p.Skill == scienceCommerceID
 	for _, pick := range []struct {
 		name, id string
 		entries  []StudioEntry
@@ -77,12 +78,13 @@ func (catalog *StudioCatalog) analysisContext(p viralStudioChoices) (string, err
 			if pick.name == "技能" {
 				result = append(result, "技能任务："+e.Seed+"\n技能默认输出："+e.Mode)
 			}
-			if pick.name == "风格" && e.ID == scienceCommerceID && p.Skill != e.ID {
-				rules, err := catalog.analysisContext(viralStudioChoices{Skill: e.ID})
+			if ((pick.name == "风格" && e.ID == scienceCommerceID) || ((pick.name == "模板" || pick.name == "创意") && e.ID == alienScienceCreativeID)) && !scienceInjected {
+				rules, err := catalog.analysisContext(viralStudioChoices{Skill: scienceCommerceID})
 				if err != nil {
 					return "", err
 				}
 				result = append(result, rules)
+				scienceInjected = true
 			}
 			found = true
 			break

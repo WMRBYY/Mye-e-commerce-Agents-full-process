@@ -37,7 +37,7 @@ export const BANNER_TITLE_FONT_WEIGHTS = [
 
 export const BANNER_TITLE_FONT_FAMILIES: { key: BannerTitleFontFamilyKey; label: string; css: string }[] = [
     { key: "sans", label: "默认", css: "" },
-    { key: "serif", label: "衬线", css: 'Georgia, "Songti SC", "SimSun", serif' },
+    { key: "serif", label: "衬线", css: '"Longying Serif", Georgia, "Songti SC", "SimSun", serif' },
     { key: "mono", label: "等宽", css: "var(--font-mono)" },
 ];
 

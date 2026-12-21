@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -15,7 +16,9 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"yingce/backend/internal/model"
@@ -48,6 +51,9 @@ type VideoTargetTracking struct {
 	ID                string             `json:"id"`
 	Status            string             `json:"status"`
 	Progress          int                `json:"progress"`
+	Phase             string             `json:"phase,omitempty"`
+	ProcessedFrames   int                `json:"processedFrames,omitempty"`
+	TotalFrames       int                `json:"totalFrames,omitempty"`
 	Error             string             `json:"error,omitempty"`
 	FPS               float64            `json:"fps"`
 	SourceDurationMs  int64              `json:"sourceDurationMs"`
@@ -55,11 +61,27 @@ type VideoTargetTracking struct {
 	MaskResourceID    string             `json:"maskResourceId,omitempty"`
 	PreviewResourceID string             `json:"previewResourceId,omitempty"`
 	CreatedAt         time.Time          `json:"createdAt"`
+	UpdatedAt         time.Time          `json:"updatedAt"`
 	OwnerProcess      string             `json:"ownerProcess"`
 }
 
-var targetTrackingSlots = make(chan struct{}, 1)
-var targetTrackingProcess = newID()
+type activeUserTracking struct {
+	id     string
+	cancel context.CancelFunc
+}
+
+var (
+	targetTrackingSlots   = make(chan struct{}, 1)
+	targetTrackingProcess = newID()
+	targetTrackingUserMu  sync.Mutex
+	targetTrackingByUser  = map[string]activeUserTracking{}
+
+	errTargetTrackingCancelled = errors.New("target tracking cancelled")
+	errTargetSelectionNotFound = errors.New("target selection not found")
+
+	targetTrackingStaleHeartbeat = 3 * time.Minute
+	targetTrackingMaxLifetime    = 25 * time.Minute
+)
 
 func abs(value int64) int64 {
 	if value < 0 {
@@ -69,6 +91,34 @@ func abs(value int64) int64 {
 }
 
 func targetWorkerURL() string { return strings.TrimRight(os.Getenv("CANVAS_TARGET_TRACKING_URL"), "/") }
+
+func cancelWorkerTracking(id string) {
+	base := targetWorkerURL()
+	if base == "" || id == "" {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+"/cancel/"+id, nil)
+	if err != nil {
+		return
+	}
+	req.Header.Set("Authorization", "Bearer "+os.Getenv("CANVAS_TARGET_TRACKING_TOKEN"))
+	resp, err := (&http.Client{Timeout: 2 * time.Second}).Do(req)
+	if err == nil && resp != nil {
+		resp.Body.Close()
+	}
+}
+
+func supersedeUserTargetTracking(userID string) {
+	targetTrackingUserMu.Lock()
+	prev, ok := targetTrackingByUser[userID]
+	targetTrackingUserMu.Unlock()
+	if ok {
+		prev.cancel()
+		cancelWorkerTracking(prev.id)
+	}
+}
 
 func (s *Service) VideoTargetSource(ctx context.Context, userID, id string) (map[string]any, error) {
 	if err := s.requireVideoReplication(); err != nil {
@@ -97,7 +147,7 @@ func validateTargetTracking(input VideoTargetTrackingInput) error {
 	if input.ResourceID == "" || (input.Kind != "product" && input.Kind != "person") {
 		return BadAuthRequest("目标类型或参考视频无效")
 	}
-	if input.StartMs < 0 || input.EndMs <= input.StartMs || input.EndMs-input.StartMs > videoReplicationMaxDurationMs || input.EndMs > videoReplicationMaxSourceMs {
+	if input.StartMs < 0 || input.EndMs <= input.StartMs || input.EndMs-input.StartMs > videoReplicationMaxDurationMs+600 || input.EndMs > videoReplicationMaxSourceMs {
 		return BadAuthRequest("请选择不超过 120 秒的视频区间")
 	}
 	if len(input.Prompts) == 0 || len(input.Prompts) > 8 {
@@ -152,6 +202,21 @@ func (s *Service) saveTargetTracking(userID string, track *VideoTargetTracking) 
 	}
 	return os.Rename(name, path)
 }
+
+func isTargetTrackingStale(track *VideoTargetTracking, now time.Time) bool {
+	if track == nil || track.Status != "running" {
+		return false
+	}
+	lastActive := track.UpdatedAt
+	if lastActive.IsZero() {
+		lastActive = track.CreatedAt
+	}
+	if !lastActive.IsZero() && now.Sub(lastActive) > targetTrackingStaleHeartbeat {
+		return true
+	}
+	return !track.CreatedAt.IsZero() && now.Sub(track.CreatedAt) > targetTrackingMaxLifetime
+}
+
 func (s *Service) VideoTargetTracking(userID, id string) (*VideoTargetTracking, error) {
 	if err := s.requireVideoReplication(); err != nil {
 		return nil, err
@@ -171,12 +236,13 @@ func (s *Service) VideoTargetTracking(userID, id string) (*VideoTargetTracking, 
 	if _, err = s.repo.ResourceForUser(userID, track.ResourceID); err != nil {
 		return nil, BadAuthRequest("参考视频已不可用，请重新上传")
 	}
-	if track.Status == "running" && (track.OwnerProcess != targetTrackingProcess || time.Since(track.CreatedAt) > 25*time.Minute) {
+	if isTargetTrackingStale(&track, time.Now()) {
 		track.Status = "failed"
 		track.Error = "跟踪任务已中断，请重新选择目标"
 	}
 	return &track, nil
 }
+
 func (s *Service) StartVideoTargetTracking(userID string, input VideoTargetTrackingInput) (*VideoTargetTracking, error) {
 	if err := s.requireVideoReplication(); err != nil {
 		return nil, err
@@ -201,28 +267,60 @@ func (s *Service) StartVideoTargetTracking(userID string, input VideoTargetTrack
 	if resource.Size > int64(setting.maxVideoMB())<<20 {
 		return nil, BadAuthRequest(fmt.Sprintf("参考视频不能超过 %d MB", setting.maxVideoMB()))
 	}
+	supersedeUserTargetTracking(userID)
 	select {
 	case targetTrackingSlots <- struct{}{}:
-	default:
+	case <-time.After(18 * time.Second):
 		return nil, BadAuthRequest("目标识别正在处理其他视频，请稍后重试")
 	}
-	track := &VideoTargetTracking{VideoTargetTrackingInput: input, ID: newID(), Status: "running", Progress: 1, CreatedAt: time.Now(), OwnerProcess: targetTrackingProcess}
+	now := time.Now()
+	track := &VideoTargetTracking{
+		VideoTargetTrackingInput: input,
+		ID:                       newID(),
+		Status:                   "running",
+		Phase:                    "preparing",
+		Progress:                 1,
+		CreatedAt:                now,
+		UpdatedAt:                now,
+		OwnerProcess:             targetTrackingProcess,
+	}
 	if err := s.saveTargetTracking(userID, track); err != nil {
 		<-targetTrackingSlots
 		return nil, err
 	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Minute)
+	targetTrackingUserMu.Lock()
+	targetTrackingByUser[userID] = activeUserTracking{id: track.ID, cancel: cancel}
+	targetTrackingUserMu.Unlock()
+
 	copy := *track
 	go func() {
-		defer func() { <-targetTrackingSlots }()
-		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Minute)
-		defer cancel()
+		defer func() {
+			cancel()
+			targetTrackingUserMu.Lock()
+			if cur, ok := targetTrackingByUser[userID]; ok && cur.id == copy.ID {
+				delete(targetTrackingByUser, userID)
+			}
+			targetTrackingUserMu.Unlock()
+			<-targetTrackingSlots
+		}()
 		err := s.computeTargetTracking(ctx, userID, &copy)
+		copy.UpdatedAt = time.Now()
 		if err != nil {
 			slog.Error("video target tracking failed", "tracking_id", copy.ID, "error", err)
 			copy.Status = "failed"
-			copy.Error = "目标跟踪未完成，请换清晰画面重试；如持续失败，请联系管理员检查识别服务"
+			copy.Phase = ""
+			switch {
+			case errors.Is(err, context.Canceled), errors.Is(err, errTargetTrackingCancelled):
+				copy.Error = "已切换为新的目标选区"
+			case errors.Is(err, errTargetSelectionNotFound):
+				copy.Error = "当前点击位置未识别到清晰目标轮廓，请直接拖动方框框住完整目标"
+			default:
+				copy.Error = "全片跟踪未完成，定位信息已保留。可以重试跟踪，或换一帧框住完整目标。"
+			}
 		} else {
 			copy.Status = "succeeded"
+			copy.Phase = ""
 			copy.Progress = 100
 		}
 		if err := s.saveTargetTracking(userID, &copy); err != nil {
@@ -233,18 +331,28 @@ func (s *Service) StartVideoTargetTracking(userID string, input VideoTargetTrack
 }
 
 func (s *Service) computeTargetTracking(ctx context.Context, userID string, track *VideoTargetTracking) error {
-	return s.withVideoReplicationResourceFile(userID, track.ResourceID, videoReplicationMaxVideoBytes, func(_ *model.Resource, path string) error {
+	return s.withVideoReplicationResourceFileContext(ctx, userID, track.ResourceID, videoReplicationMaxVideoBytes, func(_ *model.Resource, path string) error {
 		probe, err := probeVideoReplicationFile(ctx, path)
 		if err != nil {
 			return err
 		}
-		if track.EndMs > probe.DurationMs+60 || probe.FPS <= 0 || probe.FPS > 120 {
+		if track.EndMs > probe.DurationMs+600 || probe.FPS <= 0 || probe.FPS > 120 {
 			return BadAuthRequest("视频时长或帧率不支持")
 		}
 		track.EndMs = min(track.EndMs, probe.DurationMs)
+		if track.EndMs <= track.StartMs {
+			return BadAuthRequest("视频有效区间过短")
+		}
+		for i := range track.Prompts {
+			if track.Prompts[i].FrameMs >= track.EndMs {
+				track.Prompts[i].FrameMs = max(track.StartMs, track.EndMs-1)
+			}
+		}
 		track.SourceDurationMs = probe.DurationMs
 		track.FPS = probe.FPS
+		track.Phase = "preparing"
 		track.Progress = 5
+		track.UpdatedAt = time.Now()
 		if err = s.saveTargetTracking(userID, track); err != nil {
 			return err
 		}
@@ -269,7 +377,14 @@ func (s *Service) computeTargetTracking(ctx context.Context, userID string, trac
 		if err != nil {
 			return err
 		}
-		input, _ := json.Marshal(track.VideoTargetTrackingInput)
+		workerPayload := struct {
+			VideoTargetTrackingInput
+			FPS float64 `json:"fps"`
+		}{
+			VideoTargetTrackingInput: track.VideoTargetTrackingInput,
+			FPS:                      probe.FPS,
+		}
+		input, _ := json.Marshal(workerPayload)
 		if err = writer.WriteField("input", string(input)); err != nil {
 			return err
 		}
@@ -283,22 +398,121 @@ func (s *Service) computeTargetTracking(ctx context.Context, userID string, trac
 		if err != nil {
 			return err
 		}
+		token := os.Getenv("CANVAS_TARGET_TRACKING_TOKEN")
 		req.Header.Set("Content-Type", writer.FormDataContentType())
-		req.Header.Set("Authorization", "Bearer "+os.Getenv("CANVAS_TARGET_TRACKING_TOKEN"))
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("X-Tracking-Id", track.ID)
+
+		var progressMu sync.Mutex
+		stopProgress := make(chan struct{})
+		var progressWG sync.WaitGroup
+		progressWG.Add(1)
+		go func() {
+			defer progressWG.Done()
+			ticker := time.NewTicker(1200 * time.Millisecond)
+			defer ticker.Stop()
+			pollClient := &http.Client{Timeout: 3 * time.Second}
+			progressURL := targetWorkerURL() + "/progress/" + track.ID
+			for {
+				select {
+				case <-stopProgress:
+					return
+				case <-ctx.Done():
+					return
+				case <-ticker.C:
+					var snap *struct {
+						Phase           string             `json:"phase"`
+						Progress        int                `json:"progress"`
+						ProcessedFrames int                `json:"processedFrames"`
+						TotalFrames     int                `json:"totalFrames"`
+						Frames          []VideoTargetFrame `json:"frames"`
+					}
+					pReq, pErr := http.NewRequestWithContext(ctx, http.MethodGet, progressURL, nil)
+					if pErr == nil {
+						pReq.Header.Set("Authorization", "Bearer "+token)
+						if pResp, doErr := pollClient.Do(pReq); doErr == nil {
+							if pResp.StatusCode == http.StatusOK {
+								var parsed struct {
+									Phase           string             `json:"phase"`
+									Progress        int                `json:"progress"`
+									ProcessedFrames int                `json:"processedFrames"`
+									TotalFrames     int                `json:"totalFrames"`
+									Frames          []VideoTargetFrame `json:"frames"`
+								}
+								if json.NewDecoder(io.LimitReader(pResp.Body, 8<<20)).Decode(&parsed) == nil {
+									snap = &parsed
+								}
+							}
+							pResp.Body.Close()
+						}
+					}
+					progressMu.Lock()
+					select {
+					case <-stopProgress:
+						progressMu.Unlock()
+						return
+					default:
+					}
+					track.UpdatedAt = time.Now()
+					if snap != nil {
+						if snap.Phase != "" {
+							track.Phase = snap.Phase
+						}
+						if snap.Progress > track.Progress && snap.Progress < 100 {
+							track.Progress = snap.Progress
+						}
+						if snap.TotalFrames > 0 {
+							track.TotalFrames = snap.TotalFrames
+						}
+						if snap.ProcessedFrames >= track.ProcessedFrames {
+							track.ProcessedFrames = snap.ProcessedFrames
+						}
+						if len(snap.Frames) > 0 {
+							track.Frames = snap.Frames
+						}
+					}
+					_ = s.saveTargetTracking(userID, track)
+					progressMu.Unlock()
+				}
+			}
+		}()
+		stopPoller := func() {
+			progressMu.Lock()
+			select {
+			case <-stopProgress:
+			default:
+				close(stopProgress)
+			}
+			progressMu.Unlock()
+			progressWG.Wait()
+		}
+		defer stopPoller()
+
 		client := &http.Client{Timeout: 20 * time.Minute, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 		response, err := client.Do(req)
+		stopPoller()
 		if err != nil {
+			if ctx.Err() != nil {
+				cancelWorkerTracking(track.ID)
+				return ctx.Err()
+			}
 			return err
 		}
 		defer response.Body.Close()
-		if response.StatusCode != http.StatusOK {
+		switch response.StatusCode {
+		case http.StatusOK:
+		case 499:
+			return errTargetTrackingCancelled
+		case http.StatusUnprocessableEntity:
+			return errTargetSelectionNotFound
+		default:
 			return fmt.Errorf("target worker status %d", response.StatusCode)
 		}
-		raw, err := io.ReadAll(io.LimitReader(response.Body, 64<<20))
+		raw, err := io.ReadAll(io.LimitReader(response.Body, 96<<20))
 		if err != nil {
 			return err
 		}
-		if len(raw) >= 64<<20 {
+		if len(raw) >= 96<<20 {
 			return fmt.Errorf("target result exceeds limit")
 		}
 		archive, err := zip.NewReader(bytes.NewReader(raw), int64(len(raw)))
@@ -310,7 +524,7 @@ func (s *Service) computeTargetTracking(ctx context.Context, userID string, trac
 			if entry.Name != "result.json" && entry.Name != "mask.mp4" && entry.Name != "preview.jpg" {
 				continue
 			}
-			if entry.UncompressedSize64 > 32<<20 {
+			if entry.UncompressedSize64 > 48<<20 {
 				return fmt.Errorf("target entry too large")
 			}
 			reader, err := entry.Open()
@@ -323,7 +537,7 @@ func (s *Service) computeTargetTracking(ctx context.Context, userID string, trac
 				reader.Close()
 				return err
 			}
-			_, copyErr := io.Copy(out, io.LimitReader(reader, 32<<20))
+			_, copyErr := io.Copy(out, io.LimitReader(reader, 48<<20))
 			closeErr := out.Close()
 			reader.Close()
 			if copyErr != nil {
@@ -351,11 +565,13 @@ func (s *Service) computeTargetTracking(ctx context.Context, userID string, trac
 		if err = validateTargetFrames(decoded.Frames, decoded.FPS, track.StartMs, track.EndMs); err != nil {
 			return err
 		}
-		if math.Abs(decoded.FPS-probe.FPS) > .1 {
+		if math.Abs(decoded.FPS-probe.FPS) > .25 {
 			return fmt.Errorf("target frame rate differs from source")
 		}
 		track.FPS = decoded.FPS
 		track.Frames = decoded.Frames
+		track.ProcessedFrames = len(decoded.Frames)
+		track.TotalFrames = len(decoded.Frames)
 		mask, err := s.saveVideoReplicationFile(userID, found["mask.mp4"], "目标跟踪蒙版.mp4", "video", 0, 0, track.EndMs-track.StartMs, "target-mask:"+track.ID)
 		if err != nil {
 			return err
@@ -419,6 +635,68 @@ func validateTargetFrames(frames []VideoTargetFrame, fps float64, start, end int
 	return nil
 }
 
+// bestTargetTrackingAnchor selects the clearest positioning frame for downstream vision analysis and reference locking,
+// preferring user-prompted frames over arbitrary early frames where the object may only be partially visible.
+func bestTargetTrackingAnchor(track *VideoTargetTracking) (int64, *VideoReplicationRegion) {
+	if track == nil || len(track.Frames) == 0 {
+		return 0, nil
+	}
+	tol := int64(60)
+	if track.FPS > 0 {
+		tol = max(int64(20), int64(math.Ceil(1000/track.FPS))+4)
+	}
+	for i := len(track.Prompts) - 1; i >= 0; i-- {
+		targetMs := track.Prompts[i].FrameMs
+		var best *VideoTargetFrame
+		bestDiff := tol + 1
+		for idx := range track.Frames {
+			f := &track.Frames[idx]
+			if f.Box == nil || f.Box.W <= 0 || f.Box.H <= 0 {
+				continue
+			}
+			if diff := abs(f.FrameMs - targetMs); diff <= tol && diff < bestDiff {
+				best = f
+				bestDiff = diff
+			}
+		}
+		if best != nil {
+			box := *best.Box
+			return best.FrameMs, &box
+		}
+	}
+	var visible []*VideoTargetFrame
+	var areas []float64
+	for idx := range track.Frames {
+		f := &track.Frames[idx]
+		if f.Box != nil && f.Box.W > 0 && f.Box.H > 0 {
+			visible = append(visible, f)
+			areas = append(areas, f.Box.W*f.Box.H)
+		}
+	}
+	if len(visible) == 0 {
+		return 0, nil
+	}
+	sort.Float64s(areas)
+	threshold := areas[(len(areas)*3)/4] * 0.75
+	midIdx := len(visible) / 2
+	best := visible[0]
+	bestDist := len(visible) + 1
+	for i, f := range visible {
+		if f.Box.W*f.Box.H >= threshold {
+			d := i - midIdx
+			if d < 0 {
+				d = -d
+			}
+			if d < bestDist {
+				bestDist = d
+				best = f
+			}
+		}
+	}
+	box := *best.Box
+	return best.FrameMs, &box
+}
+
 func (s *Service) requireVideoTargetTracking(project *model.VideoReplicationProject, params VideoReplicationParameters) (*VideoTargetTracking, error) {
 	if params.ReplaceMode != "precise-product" && params.ReplaceMode != "precise-person" {
 		return nil, nil
@@ -435,7 +713,7 @@ func (s *Service) requireVideoTargetTracking(project *model.VideoReplicationProj
 	if wantEnd == 0 {
 		wantEnd = track.SourceDurationMs
 	}
-	if track.Status != "succeeded" || track.Kind != wantKind || track.MaskResourceID == "" || track.StartMs != params.TrimStartMs || wantEnd <= 0 || abs(track.EndMs-wantEnd) > 60 {
+	if track.Status != "succeeded" || track.Kind != wantKind || track.MaskResourceID == "" || track.StartMs != params.TrimStartMs || wantEnd <= 0 || abs(track.EndMs-wantEnd) > 600 {
 		return nil, BadAuthRequest("目标跟踪与当前视频范围不一致，请重新框选")
 	}
 	assets, err := s.repo.VideoReplicationAssets(project.UserID, project.ID)

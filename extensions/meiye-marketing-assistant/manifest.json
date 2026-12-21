@@ -1,0 +1,68 @@
+{
+  "manifest_version": 3,
+  "name": "MeiyeAI 营销助手",
+  "short_name": "MeiyeAI助手",
+  "version": "0.3.1",
+  "description": "与 MeiyeAI 营销工作台安全关联，流式获取云端视频作品并辅助在各平台官方创作者后台上传视频与填充文案，实时同步发布进度。",
+  "icons": {
+    "16": "assets/icon-16.png",
+    "32": "assets/icon-32.png",
+    "48": "assets/icon-48.png",
+    "128": "assets/icon-128.png"
+  },
+  "action": {
+    "default_title": "MeiyeAI 营销助手",
+    "default_popup": "popup/popup.html",
+    "default_icon": {
+      "16": "assets/icon-16.png",
+      "32": "assets/icon-32.png",
+      "48": "assets/icon-48.png"
+    }
+  },
+  "side_panel": {
+    "default_path": "sidepanel/sidepanel.html"
+  },
+  "background": {
+    "service_worker": "background/service-worker.js",
+    "type": "module"
+  },
+  "permissions": [
+    "storage",
+    "sidePanel",
+    "tabs",
+    "scripting",
+    "alarms",
+    "notifications"
+  ],
+  "host_permissions": [
+    "https://meiyeai.cn/*",
+    "https://www.meiyeai.cn/*",
+    "http://localhost/*",
+    "http://127.0.0.1/*",
+    "https://creator.douyin.com/*",
+    "https://creator.xiaohongshu.com/*",
+    "https://cp.kuaishou.com/*",
+    "https://channels.weixin.qq.com/*",
+    "https://member.bilibili.com/*",
+    "https://studio.youtube.com/*",
+    "https://www.youtube.com/*",
+    "https://www.tiktok.com/*",
+    "https://www.instagram.com/*",
+    "https://x.com/*"
+  ],
+  "content_scripts": [
+    {
+      "matches": [
+        "https://meiyeai.cn/*",
+        "https://www.meiyeai.cn/*",
+        "http://localhost/*",
+        "http://127.0.0.1/*"
+      ],
+      "js": [
+        "content-scripts/meiye-bridge.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ],
+  "minimum_chrome_version": "114"
+}

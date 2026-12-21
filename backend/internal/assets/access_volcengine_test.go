@@ -25,7 +25,7 @@ func testVolcengineResource(mime string, size int64) *model.Resource {
 func testVolcengineSetting(mode string) storage.Settings {
 	return storage.Settings{
 		Provider: "volcengine", Region: "cn-guangzhou", Endpoint: "https://tos-s3-cn-guangzhou.volces.com", Bucket: "meiyeai-assets",
-		CDNBaseURL: "https://cdn.example.invalid", AccessKeyID: "AK", AccessKeySecret: "SK", PathPrefix: "meiyeai-private/v1",
+		CDNBaseURL: "https://cdn.meiyeai.cn", AccessKeyID: "AK", AccessKeySecret: "SK", PathPrefix: "meiyeai-private/v1",
 		Delivery: storage.DeliverySettings{CDNAuthMode: mode, CDNPrimaryKey: "cdnkey123456", CDNURLTTLSeconds: 1800, CDNAuthAlgorithm: "sha256"},
 	}
 }
@@ -44,7 +44,7 @@ func TestVolcengineSignedCDNDeliveryPolicy(t *testing.T) {
 		t.Fatal(err)
 	}
 	u, _ := url.Parse(display.URL)
-	if display.Delivery != DeliveryCDN || u.Host != "cdn.example.invalid" || u.Path != "/meiyeai-private/v1/users/user-1/image/a.png" || u.Query().Get("sign") == "" {
+	if display.Delivery != DeliveryCDN || u.Host != "cdn.meiyeai.cn" || u.Path != "/meiyeai-private/v1/users/user-1/image/a.png" || u.Query().Get("sign") == "" {
 		t.Fatalf("display = %+v", display)
 	}
 	if strings.Contains(display.URL, "X-Amz-") || strings.Contains(display.URL, "volces.com") {
@@ -72,7 +72,7 @@ func TestVolcengineSignedCDNDeliveryPolicy(t *testing.T) {
 	}
 
 	video, err := ResolveAccess(testVolcengineResource("video/mp4", 1024), setting, AccessOptions{Purpose: PurposeDisplay, Variant: VariantPlayback}, now, noPlatformURL)
-	if err != nil || video.Delivery != DeliveryCDN || video.ActualVariant != VariantOriginal || !strings.HasPrefix(video.URL, "https://cdn.example.invalid/") {
+	if err != nil || video.Delivery != DeliveryCDN || video.ActualVariant != VariantOriginal || !strings.HasPrefix(video.URL, "https://cdn.meiyeai.cn/") {
 		t.Fatalf("video = %+v err=%v", video, err)
 	}
 

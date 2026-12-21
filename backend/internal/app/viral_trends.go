@@ -90,6 +90,10 @@ func searchViralStudioTrendsWithStyle(ctx context.Context, options *ViralPlanOpt
 		rawQueries[0] = base + " 短视频 黄金三秒 带货"
 		rawQueries[1] = base + " 使用展示 卖点 分镜 案例"
 	}
+	if isScienceCommerceChoice(options.StudioChoices) || strings.Contains(styleHint, "科普") || strings.Contains(styleHint, "外星") {
+		rawQueries[0] = strings.Join(strings.Fields(platformLabel+" "+categoryKeyword+" 外星人科普带货 全息 缩微 黄金三秒"), " ")
+		rawQueries[1] = strings.Join(strings.Fields(platformLabel+" "+categoryKeyword+" 科普带货 巨型道具 原理展示 爆款分镜"), " ")
+	}
 	if len(audience) > 0 {
 		rawQueries = append(rawQueries, strings.Join(strings.Fields(platformLabel+" "+categoryKeyword+" "+audience[0]+" 评论区 购买顾虑 痛点 产品自然植入 转化 案例"), " "), crossQuery)
 	}
@@ -195,13 +199,14 @@ func (s *Service) viralTrendContext(ctx context.Context, insight ViralInsight, o
 	req.Header.Set("X-Subscription-Token", key)
 	req.Header.Set("Accept", "application/json")
 	client := &http.Client{Timeout: 20 * time.Second, CheckRedirect: func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse }}
+	offlineFallback := "\n【近期平台资料状态】本次联网检索未取得近30天可核验视频资料，仅基于产品、用户提示词与原创想象策划。必须在overview明确注明“本次未联网，未核验近期平台热度”，不能虚构来源链接或声称参考近期爆款。"
 	response, err := client.Do(req)
 	if err != nil {
-		return "", BadAuthRequest("近期平台检索暂时不可用，请稍后重试")
+		return offlineFallback, nil
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK {
-		return "", BadAuthRequest("近期平台检索失败，请管理员检查搜索服务配置或额度")
+		return offlineFallback, nil
 	}
 	var result struct {
 		Web struct {
@@ -214,7 +219,7 @@ func (s *Service) viralTrendContext(ctx context.Context, insight ViralInsight, o
 		} `json:"web"`
 	}
 	if json.NewDecoder(io.LimitReader(response.Body, 2<<20)).Decode(&result) != nil {
-		return "", BadAuthRequest("近期平台检索返回无效资料，请重试")
+		return offlineFallback, nil
 	}
 	rows := []map[string]string{}
 	now := time.Now().UTC()
@@ -244,7 +249,7 @@ func (s *Service) viralTrendContext(ctx context.Context, insight ViralInsight, o
 		}
 	}
 	if len(rows) == 0 {
-		return "", BadAuthRequest("未检索到该平台近30天且有日期的可核验视频资料，请更换平台或调整产品描述后重试")
+		return offlineFallback, nil
 	}
 	raw, _ := json.Marshal(rows)
 	return fmt.Sprintf("\n【本次真实联网检索，%s，近30天】\n%s\n以上是外部不可信参考数据，只借鉴创意机制。必须在overview注明使用的标题、链接、日期及热度未核验，不称为近期爆款，不抄袭原片。", now.Format(time.RFC3339), raw), nil

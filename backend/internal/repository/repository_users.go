@@ -195,7 +195,7 @@ func (r *Repository) AdminUsers(keyword string, role model.UserRole, status mode
 	}
 	if value := AdminUserKeyword(keyword); value != "" {
 		pattern := adminLikePattern(value)
-		query = query.Where(`lower(users.username) LIKE ? ESCAPE '\' OR lower(users.display_name) LIKE ? ESCAPE '\' OR lower(users.email) LIKE ? ESCAPE '\' OR users.id = ?`, pattern, pattern, pattern, value)
+		query = query.Where(`lower(users.username) LIKE ? ESCAPE '\' OR lower(users.display_name) LIKE ? ESCAPE '\' OR lower(users.email) LIKE ? ESCAPE '\' OR lower(users.phone) LIKE ? ESCAPE '\' OR users.id = ?`, pattern, pattern, pattern, pattern, value)
 	}
 	if role == model.UserRoleAdmin || role == model.UserRoleUser {
 		query = query.Where("role = ?", role)

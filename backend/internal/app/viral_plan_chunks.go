@@ -256,7 +256,7 @@ func (s *Service) planViralScriptChunks(ctx context.Context, cfg ecommerceProvid
 	if needsNarrative {
 		schemaParts = append(schemaParts, `"narrative":[{"role":"标签1","shot":1,"action":"具体行动"},{"role":"标签2","shot":2,"action":"具体行动"},{"role":"标签3","shot":3,"action":"具体行动"}]`)
 	}
-	schemaParts = append(schemaParts, `"segments":[{"shots":[{"seconds":2.5,"visual":"一句具体事件（含@图片N）","voiceover":"关键台词（可留空）"}]}]`)
+	schemaParts = append(schemaParts, `"segments":[{"shots":[{"seconds":2.5,"productionMode":"ai_original|reference_driven|real_clip_bg_replace","sceneName":"新场景名","refImages":[1],"refClipId":"仅实拍复用填写","visual":"一句具体事件（含@图片N）","voiceover":"关键台词（可留空）"}]}]`)
 	narrativeNote := "本次无需输出 narrative；productClarity 和 segments 均直接位于 JSON 顶层，禁止把 segments 嵌套在 narrative 或其他对象里。"
 	if needsNarrative {
 		narrativeNote = "顶层 narrative 数组须与 segments 同级，禁止把 segments 嵌套在 narrative 里。shot 是从1开始的全局镜头序号，不是秒数；第一项必须为1，且第一镜实际发生该事件，不能另放一镜无关铺垫后只修改索引。三项按原类型顺序对应不同实际事件，极短片可在同一镜头内先后发生。"
@@ -282,7 +282,13 @@ overview、sceneLighting、forbidden 各写 2–4 条短句。有参考视频对
 	if inputs != nil {
 		structureSystem += viralNarrativeRule(inputs.Format)
 		if inputs.StudioStoryID != "" {
-			structureSystem += "\n【遵循已确认剧情与产品出场时段】严格按策划资料中的「已确认剧情」及「黄金三秒与产品出场策略」推进事件、保留 0–3 秒强钩子/抽象分镜、人物冲突、关键台词与结尾兑现；所有人物/场景/商品参考图在 visual 中标出 @图片N。严禁无视产品最佳出场时段而把商品（@图片1）提前塞进 0–3 秒首镜；若计划延后出场，前段镜头只拍人物/场景/悬念与抽象视听钩子，到达计划时段再让 @图片1 高光入画。director.hookFirstFrame 与 director.hookBy3s 必须与 0–3 秒实际镜头完全一致。"
+			scienceMode := strings.Contains(inputs.studioChoicesPrompt, "科普带货") || strings.Contains(inputs.studioChoicesPrompt, "外星") || (inputs.CreativeBrief != nil && strings.Contains(inputs.CreativeBrief.Genre, "科普"))
+			rule := "\n【遵循已确认剧情、首镜锁定与精细分镜】严格按策划资料中的「已确认剧情」及「黄金三秒与产品出场策略」推进事件。第 1 镜必须第一帧直接执行用户已确认黄金三秒的开场动作与原话首句台词，绝对禁止在开头插入慢速空镜、全景环境铺垫或缓慢推镜！每 15 秒分段优先安排 4–5 个节奏舒展的镜头（单镜 2.5–4.0 秒，0.5 秒刻度）；第 1 镜建议 2.5–3.5 秒确保开场动作与原话首句完整演完；纯动作/反应插镜可短至 1.5–2.0 秒，但**所有有台词的镜头必须 ≥ 2.5 秒（按每秒 ≤ 3.2 个汉字留足自然语速）**，voiceover 必须原字保留完整台词，严禁把长台词缩写成三四个字摘要！所有人物/场景/商品参考图在 visual 中标出 @图片N。若商品计划延后出场，在首个标明 @图片1 的镜头之前，前段镜头 visual 严禁提及商品名称、配色或“隐约露出商品一角”，改用门后阴影、盖布遮挡或纯人物冲突制造悬念，到达计划时段再让 @图片1 一次性完整揭晓。严禁给载货车/日用品编造赛车漂移、甩尾、轮胎冒白烟或无依据蓝光特效；若已确认剧情为弱营销模式，严禁在结尾硬塞广告口号。特写镜头只聚焦上传商品图中清晰可见的外部结构与操作位，严禁脑补未展示的微观内部细节（如仅凭侧面图虚构钥匙孔通电、仪表盘红光/数字屏）。director.hookFirstFrame 与 director.hookBy3s 必须与 0–3 秒实际镜头完全一致。"
+			if scienceMode {
+				rule = strings.Replace(rule, "或无依据蓝光特效", "", 1)
+				rule += "\n【外星科普视觉允许】允许青色全息扫描光束、缩微微观实景与巨型比例具象道具作为原理可视化拍法，全息层必须与@图片1实物严格分层，不得改变商品原色、比例与Logo，禁止编造虚假检测报告或疗效。"
+			}
+			structureSystem += rule
 		}
 		if inputs.studioChoicesPrompt != "" {
 			structureSystem += "\n【已选创作模板与方向】\n" + inputs.studioChoicesPrompt
@@ -378,9 +384,10 @@ overview、sceneLighting、forbidden 各写 2–4 条短句。有参考视频对
 		chunkSystem := system + `
 【阶段：分批镜头展开】
 全片结构已经确认，本次只展开批次上下文 shots 中指定的镜头。global 是锁定的全片方案，timeline 是完整骨架，actionHistory 是更早分镜的状态记录，previousShots 是最近已完成镜头，nextShot 是下一批首镜；它们只供衔接，不重新输出。不要新增开场、另起故事或提前收尾，不更改全片事件与事实。
-每项保留 shot 全局镜号。服务端会填入骨架的事件和时间码，输出无需复述 event、start、end。visual 将原事件展开为确定可拍画面；保持人物/场景/道具编号、因果、音色与关键台词，骨架已有 voiceover 原样保留。补齐 camera、performance、evidence、delivery、voiceover、sound、transition、framing，以及原开关要求的 overlay/overlayPosition。关闭声音或仅展示时 voiceover/delivery 留空。
+每项保留 shot 全局镜号。服务端会填入骨架的事件和时间码，输出无需复述 event、start、end。visual 将原事件展开为确定可拍画面；保持人物/场景/道具编号、因果、音色与关键台词，骨架已有 voiceover 原样保留，严禁缩写成三四个字摘要。补齐 camera、performance、evidence、delivery、voiceover、sound、transition、framing、productionMode、sceneName、refImages、refClipId（仅real_clip_bg_replace），任何涉及商品操作的镜头补齐 8 要素 operationSpec（preState/productPosture/targetPart/contactPoint/motionDirection/executionSteps/observableFeedback/endState），以及原开关要求的 overlay/overlayPosition。delivery 只写说话语气、停顿与情绪起伏，**严禁在 delivery 中引用比 voiceover 更长或不同的台词原文**（voiceover 是唯一权威口播）。关闭声音或仅展示时 voiceover/delivery 留空。
+商品未正式登场（无 @图片1）前的镜头 visual 严禁提及商品名称、颜色或“露出商品一角”，特写镜头只拍原图清晰可见的外部结构，严禁脑补未展示的钥匙孔/仪表亮灯等微观细节，也严禁编造车辆漂移、轮胎冒白烟等失真动作。严禁把原素材拍摄环境（电脑桌/显示器/键盘/杂物）写入新场景镜头。
 首镜承接 previousShots 的末态；本批末镜若仍有 nextShot，transition 必须通向它，不能当作全片结尾。不要重复上一批台词、重演已完成动作或改变人物持物、位置、开合状态。遵守自然对白时长，半秒镜头不塞完整长句。
-只输出 {"shots":[{"shot":1,"visual":"完整画面","camera":"机位与运镜","performance":"触发与行动","evidence":"事实或素材依据","transition":"通向全局下一镜的衔接","delivery":"台词语气","voiceover":"台词","sound":"声音","framing":"构图","overlay":"花字","overlayPosition":"位置"}]}。shot 值、镜头数量与顺序必须严格等于本批。`
+只输出 {"shots":[{"shot":1,"productionMode":"ai_original","sceneName":"场景名","refImages":[1],"refClipId":"","operationSpec":null,"visual":"完整画面","camera":"机位与运镜","performance":"触发与行动","evidence":"事实或素材依据","transition":"通向全局下一镜的衔接","delivery":"台词语气","voiceover":"台词","sound":"声音","framing":"构图","overlay":"花字","overlayPosition":"位置"}]}。shot 值、镜头数量与顺序必须严格等于本批。`
 		if len(availableVoices) == 0 {
 			chunkSystem += "\n本片未绑定视频参考音色，所有字段严禁写入 @音频N 或【@音频N】标记。"
 		} else {
@@ -434,6 +441,13 @@ overview、sceneLighting、forbidden 各写 2–4 条短句。有参考视频对
 		}
 		cancelChunk()
 		if issue != nil {
+			expanded.Shots = repairViralChunkShots(expanded.Shots, chunk.Shots, len(outline), inputs, availableImages, availableVoices)
+			issue = validateViralScriptChunk(expanded.Shots, chunk.Shots, len(outline), inputs)
+			if issue == nil {
+				issue = validateViralScriptChunkReferences(expanded, availableImages, availableVoices)
+			}
+		}
+		if issue != nil {
 			return ViralScript{}, fmt.Errorf("镜头 %d–%d 编写未通过：%w", first+1, last, issue)
 		}
 		for _, shot := range expanded.Shots {
@@ -441,7 +455,14 @@ overview、sceneLighting、forbidden 各写 2–4 条短句。有参考视频对
 		}
 	}
 	if err := validateViralScriptStructure(plan, inputs, seconds, cuts, referenceNumbers); err != nil {
-		return ViralScript{}, fmt.Errorf("完整脚本校验未通过：%w", err)
+		prodRef := ""
+		if inputs != nil {
+			prodRef = inputs.studioProductRef
+		}
+		repairViralScriptForDelivery(&plan, inputs, nil, ViralInsight{}, seconds, cuts, referenceNumbers, availableImages, availableVoices, prodRef)
+		if err2 := validateViralScriptStructure(plan, inputs, seconds, cuts, referenceNumbers); err2 != nil {
+			return ViralScript{}, fmt.Errorf("完整脚本校验未通过：%w", err2)
+		}
 	}
 	return plan, nil
 }

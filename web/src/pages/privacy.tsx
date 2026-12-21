@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { Link } from "react-router";
 
-const contact = "contact@example.invalid";
+const contact = "1710447832@qq.com";
 
 export default function PrivacyPage() {
     return (

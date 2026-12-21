@@ -201,7 +201,7 @@ test("系统多选遵守剩余名额，裁出单人图上传并返回资源ID", 
     await click("填入模特（2）");
     expect(uploadResource).toHaveBeenCalledTimes(2);
     expect(drawImage).not.toHaveBeenCalled();
-    expect(String(fetchAtlas.mock.calls[0][0])).toContain("modern-hd-1.webp");
+    expect(String(fetchAtlas.mock.calls[0][0])).toContain("modern-hd-1.png");
     expect(onPick).toHaveBeenCalledWith([
         { resourceId: "resource-1", name: "黄衣旅行者" },
         { resourceId: "resource-2", name: "卷发商务女士" },

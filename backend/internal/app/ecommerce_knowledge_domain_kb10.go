@@ -49,6 +49,10 @@ func kb10QualityControlKnowledge() []model.EcommerceKnowledgeEntry {
 			"kb10-final-delivery-checklist", "交付前最终质检清单",
 			"技术检查：1) 图片尺寸符合要求 2) 文件格式正确(JPEG/PNG) 3) 色彩空间正确(sRGB) 4) 文件大小合理(<500KB单图) 5) 文件命名规范。内容检查：1) 商品真实准确 2) 文字无错别字 3) 信息真实不虚假 4) Logo清晰正确 5) 没有敏感违禁内容。视觉检查：1) 构图平衡美观 2) 色彩和谐统一 3) 字体清晰可读 4) 风格一致协调 5) 无明显AI痕迹。合规检查：1) 符合平台规范 2) 无绝对化用词 3) 无虚假宣传 4) 无侵权内容 5) 特殊品类有资质。最终测试：在目标平台实际预览、在真实设备查看、请他人测试可理解性、模拟用户浏览体验。通过全部检查后方可交付。",
 		},
+		{
+			"kb10-huaban-product-consistency-lock", "花瓣商业舞台下五重商品一致性硬锁",
+			"高反差撞色与多格版式必须服从用户上传商品图绝对一致性：1)不可变外观档案(全套逐屏置顶锁定轮廓比例、色块边界、部件数量位置、材质光泽与原印字)；2)本色绝对隔离锁(撞色舞台色/环境光仅作用于背景与道具，严禁给商品染偏色、洗白浅色标签或改变光泽)；3)多格同款零变形铁律(4格错落/1+2微距/步骤/上1大下2小内每一格均须严格一致锁定@商品图1..N，禁零件增删漂移)；4)概念道具边界锁(棋盘/阵列/水果/宠物等道具必须与商品形态边界清晰分离，绝不粘连融合)；5)零脑补边界(未上传拆解/剖面/背面实拍时严禁虚构内部电机/主板/夹层/未知背面)。",
+		},
 	}
 
 	entries := make([]model.EcommerceKnowledgeEntry, 0, len(specs))
@@ -70,7 +74,7 @@ func kb10QualityControlKnowledge() []model.EcommerceKnowledgeEntry {
 			PlatformsJSON:   "[]",
 			LanguagesJSON:   "[]",
 			SourceURL:       "builtin://meiyeai/kb10-quality-control",
-			Version:         "kb10-v1-20261030",
+			Version:         "kb10-v2-20261220",
 			TrustLevel:      "first_party",
 			ReviewStatus:    "approved",
 			License:         "MeiYeAI KB10 Original",

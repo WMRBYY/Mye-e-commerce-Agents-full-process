@@ -51,6 +51,10 @@ export function replacementVerdict(project: Scope, output: VideoReplicationOutpu
     if (output.status === "quality_failed" || !output.quality?.passed) return { label: "复核未通过", checks: checks.filter((check) => check.status !== "pass" && check.status !== "review") };
 }
 
-export function canDeliverVideo(project: Scope, output: VideoReplicationOutput) {
-    return Boolean(output.resourceId && output.status === "succeeded" && !replacementVerdict(project, output));
+export function hasFileIntegrityFailure(output?: VideoReplicationOutput) {
+    return Boolean(output?.quality?.checks?.some((check) => check.name === "视频文件有效性" && check.status === "fail"));
+}
+
+export function canDeliverVideo(_project: Scope, output: VideoReplicationOutput) {
+    return Boolean(output.resourceId && (output.status === "succeeded" || output.status === "quality_failed") && !hasFileIntegrityFailure(output));
 }

@@ -43,9 +43,18 @@ func (s *Service) quoteViralVideo(userID string, params VideoReplicationParamete
 	if err != nil || !enabled {
 		return 0, err
 	}
-	refs := viralTaskReferences(images, voices, videos)
 	amount := int64(0)
 	for i, shot := range shots {
+		// Real-clip background replacement runs locally (SAM 2.1 + FFmpeg) or via Bria
+		// internal editing rather than billing a generative video model segment.
+		if shot.ProductionMode == ProductionModeRealClipBgReplace {
+			continue
+		}
+		var shotVideos []model.VideoReplicationAsset
+		if shot.AllowRefVideo {
+			shotVideos = videos
+		}
+		refs := viralTaskReferencesForMode(params.ReferenceMode, images, voices, shotVideos)
 		resolved, err := s.workbenchDomain().ResolveTask(userID, viralVideoTask(params, shot.Prompt, shot.DurationSec, refs))
 		if err != nil {
 			return 0, err
@@ -60,13 +69,13 @@ func (s *Service) quoteViralVideo(userID string, params VideoReplicationParamete
 			return 0, err
 		}
 		intent := ModelRequestIntentFromTaskInput(normalized, resolved.TaskType, resolved.Operation)
-		if len(videos) > 0 {
+		if len(shotVideos) > 0 && params.ReferenceMode != "first_frame" && params.ReferenceMode != "text_only" {
 			intent.ReferenceVideoDurationsMs = nil
-			for _, v := range videos {
+			for _, v := range shotVideos {
 				intent.ReferenceVideoDurationsMs = append(intent.ReferenceVideoDurationsMs, v.DurationMs)
 			}
 		}
-		if i > 0 && viralTailFrameFits(len(shots), len(images), params.MaxReferenceImages, len(voices)+len(videos), params.MaxReferenceTotal) {
+		if (params.ReferenceMode == "" || params.ReferenceMode == "reference") && i > 0 && shot.ChainFromPrev && viralTailFrameFits(len(shots), len(images), params.MaxReferenceImages, len(voices)+len(shotVideos), params.MaxReferenceTotal) {
 			intent.Inputs["image"]++ // previous segment's tail frame
 		}
 		var quote *LogicalModelQuote

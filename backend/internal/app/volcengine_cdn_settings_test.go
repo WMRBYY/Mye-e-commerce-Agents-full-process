@@ -13,7 +13,7 @@ func volcengineCDNRequest() OSSSettingRequest {
 	return OSSSettingRequest{
 		Enabled: true, Provider: volcengineProvider, Region: "cn-guangzhou", Endpoint: "https://tos-s3-cn-guangzhou.volces.com",
 		Bucket: "meiyeai-assets", AccessKeyID: "AK", AccessKeySecret: "SK", PathPrefix: "meiyeai-private/v1",
-		CDNBaseURL: "https://cdn.example.invalid", CDNAuthMode: storage.CDNAuthVolcengineA, CDNPrimaryKey: "cdnkey123456", CDNURLTTLSeconds: 1800,
+		CDNBaseURL: "https://cdn.meiyeai.cn", CDNAuthMode: storage.CDNAuthVolcengineA, CDNPrimaryKey: "cdnkey123456", CDNURLTTLSeconds: 1800,
 	}
 }
 
@@ -45,7 +45,7 @@ func TestVolcengineCDNSettingValidation(t *testing.T) {
 		}
 	}
 	// 七牛签名仍只能用于七牛：火山 TOS 配置七牛模式时 SignCDNURL 必须失败而不是返回无效地址。
-	if _, err := storage.SignCDNURL(storage.Settings{Provider: volcengineProvider, CDNBaseURL: "https://cdn.example.invalid", Delivery: storage.DeliverySettings{CDNAuthMode: "qiniu"}}, "a.png", nowPlusMinute()); err == nil {
+	if _, err := storage.SignCDNURL(storage.Settings{Provider: volcengineProvider, CDNBaseURL: "https://cdn.meiyeai.cn", Delivery: storage.DeliverySettings{CDNAuthMode: "qiniu"}}, "a.png", nowPlusMinute()); err == nil {
 		t.Fatal("qiniu signing accepted for TOS")
 	}
 	// 留空主 KEY 表示沿用已保存的 KEY。
@@ -71,14 +71,14 @@ func TestVolcengineCDNSettingValidation(t *testing.T) {
 }
 
 func TestVolcengineCDNCanaryLimitsOwners(t *testing.T) {
-	outboundtest.PublicDNS(t, "tos-s3-cn-guangzhou.volces.com", "cdn.example.invalid")
-	t.Setenv("CANVAS_CDN_CANARY_BASE_URL", "https://cdn.example.invalid/")
+	outboundtest.PublicDNS(t, "tos-s3-cn-guangzhou.volces.com", "cdn.meiyeai.cn")
+	t.Setenv("CANVAS_CDN_CANARY_BASE_URL", "https://cdn.meiyeai.cn/")
 	t.Setenv("CANVAS_CDN_CANARY_USER_IDS", "user-a, user-b")
 	setting, err := ossSettingFromRequest(volcengineCDNRequest(), ossSettingValue{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := applyCDNCanary(setting, "user-a"); got.CDNBaseURL != "https://cdn.example.invalid" || got.Delivery.CDNAuthMode != storage.CDNAuthVolcengineA {
+	if got := applyCDNCanary(setting, "user-a"); got.CDNBaseURL != "https://cdn.meiyeai.cn" || got.Delivery.CDNAuthMode != storage.CDNAuthVolcengineA {
 		t.Fatalf("canary owner lost CDN: %+v", got)
 	}
 	if got := applyCDNCanary(setting, "user-c"); got.CDNBaseURL != "" || got.Delivery.CDNAuthMode != "" || got.Delivery.RequireCDN {
@@ -96,7 +96,7 @@ func TestPersonalTOSSettingInheritsPlatformVolcengineCDN(t *testing.T) {
 	}
 	platform.Delivery.RequireCDN = true
 	got := inheritMatchingPlatformCDN(personal, platform, resource)
-	if got.CDNBaseURL != "https://cdn.example.invalid" || got.Delivery.CDNAuthMode != storage.CDNAuthVolcengineA || got.AccessKeyID != "personal-id" {
+	if got.CDNBaseURL != "https://cdn.meiyeai.cn" || got.Delivery.CDNAuthMode != storage.CDNAuthVolcengineA || got.AccessKeyID != "personal-id" {
 		t.Fatalf("inherit = %+v", got)
 	}
 	other := *resource

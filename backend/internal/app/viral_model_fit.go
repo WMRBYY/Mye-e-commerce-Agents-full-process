@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"regexp"
 	"slices"
 	"strings"
 	"unicode"
@@ -26,6 +27,12 @@ type ViralVideoPreparation struct {
 	TailFrameContinuation bool                   `json:"tailFrameContinuation"`
 	AutoFit               bool                   `json:"autoFit"`
 	Adjustments           []string               `json:"adjustments"`
+	ExecutionMode         string                 `json:"executionMode,omitempty"`
+	AudioDelivery         string                 `json:"audioDelivery,omitempty"`
+	UsesFFmpegCompose     bool                   `json:"usesFfmpegCompose,omitempty"`
+	StitchReason          string                 `json:"stitchReason,omitempty"`
+	DroppedVoiceCount     int                    `json:"droppedVoiceCount,omitempty"`
+	DroppedVideoCount     int                    `json:"droppedVideoCount,omitempty"`
 }
 
 func (s *Service) PrepareViralVideo(userID, projectID string, input ViralGenerateInput) (*ViralVideoPreparation, error) {
@@ -171,24 +178,86 @@ func viralSegmentProductPresence(shots []ViralScriptShot, start, end int) (inAny
 	return
 }
 
+var viralPropPolicyRangePattern = regexp.MustCompile(`@图片\d+\s*(?:至|到|~|-|—)\s*@图片\d+`)
+
+func viralStripPropPolicyRange(policy string) string {
+	cleaned := viralPropPolicyRangePattern.ReplaceAllString(policy, "本段引用的商品参考图")
+	return strings.TrimSpace(cleaned)
+}
+
+func viralSegmentScenes(shots []ViralScriptShot, start, end int) []string {
+	var scenes []string
+	for _, shot := range shots {
+		if shot.End <= float64(start) || shot.Start >= float64(end) {
+			continue
+		}
+		if s := strings.TrimSpace(shot.SceneName); s != "" && !slices.Contains(scenes, s) {
+			scenes = append(scenes, s)
+		}
+	}
+	return scenes
+}
+
 func viralFittedScriptPrompt(script ViralScript, inputs *ViralScriptInputs, start, end int) string {
 	var out strings.Builder
 	inAnyShot, inThisSegment, inOpening := viralSegmentProductPresence(script.Shots, start, end)
 	omitProductHeader := inAnyShot && !inThisSegment
-	for _, group := range [][]string{script.Overview, script.SceneLighting} {
-		fmt.Fprintln(&out, strings.Join(group, "；"))
+	var facts *ProductFactProfile
+	if inputs != nil {
+		facts = inputs.ProductFacts
 	}
-	fmt.Fprintln(&out, strings.Join(script.Alignment, "；"))
-	if p := script.ProductClarity; p != nil && !omitProductHeader {
-		// ProductClarity is review metadata with stale shot numbers after edits or retiming.
-		fmt.Fprintf(&out, "商品事实：%s。操作和结果以本段逐镜画面及确认依据为准。\n", p.Identity)
+	// Keep only global style/medium rules from SceneLighting & studioRenderPrefix from Overview;
+	// DO NOT dump full-film multi-scene summaries or other segments' actions into every segment!
+	var styleLines []string
+	for _, line := range script.SceneLighting {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" {
+			continue
+		}
+		if strings.HasPrefix(trimmed, studioRenderPrefix) ||
+			strings.Contains(trimmed, "布光") ||
+			strings.Contains(trimmed, "固定音色") ||
+			strings.Contains(trimmed, "同套不同部件") {
+			styleLines = append(styleLines, trimmed)
+		}
 	}
-	fmt.Fprintln(&out, viralCreativeSegmentAlignment(script, start, end))
+	if len(styleLines) == 0 && len(script.SceneLighting) > 0 {
+		styleLines = append(styleLines, script.SceneLighting[0])
+	}
+	// Retain compact non-plot style items from Overview (e.g. aspect/style keywords/language), skipping full-plot summaries.
+	for _, line := range script.Overview {
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "画面要求") || strings.HasPrefix(trimmed, "整体风格") || strings.HasPrefix(trimmed, "语言") {
+			styleLines = append(styleLines, trimmed)
+		}
+	}
+	if len(styleLines) > 0 {
+		fmt.Fprintln(&out, strings.Join(styleLines, "；"))
+	}
+	if segScenes := viralSegmentScenes(script.Shots, start, end); len(segScenes) > 0 {
+		fmt.Fprintf(&out, "本段场景：%s（仅执行本段场景，严禁混入其他片段的背景或原素材拍摄环境）。\n", strings.Join(segScenes, " → "))
+	}
+	// NOTE: script.Alignment is intentionally emitted ONCE via viralCreativeSegmentAlignment (filtered & JSON-free)!
+	if !omitProductHeader {
+		if lock := buildCompactProductFactLock(facts, func() ViralInsight {
+			if script.ProductClarity != nil {
+				return ViralInsight{Identity: script.ProductClarity.Identity}
+			}
+			return ViralInsight{}
+		}(), true); lock != "" {
+			fmt.Fprintf(&out, "商品事实：%s\n", lock)
+		}
+	} else if facts != nil && len(facts.ExcludedRawEnvs) > 0 {
+		fmt.Fprintf(&out, "严禁出现原素材拍摄环境：%s。\n", strings.Join(facts.ExcludedRawEnvs[:min(6, len(facts.ExcludedRawEnvs))], "、"))
+	}
+	if align := viralCreativeSegmentAlignment(script, start, end); align != "" {
+		fmt.Fprintln(&out, align)
+	}
 	if d := script.Director; d != nil {
 		if omitProductHeader {
 			fmt.Fprintf(&out, "调性：%s；节奏：%s\n", d.Tone, d.Pacing)
 		} else {
-			fmt.Fprintf(&out, "调性：%s；节奏：%s；道具：%s\n", d.Tone, d.Pacing, d.PropPolicy)
+			fmt.Fprintf(&out, "调性：%s；节奏：%s；道具：%s\n", d.Tone, d.Pacing, viralStripPropPolicyRange(d.PropPolicy))
 		}
 		fmt.Fprintf(&out, "兑现：%s；剪辑：%s\n", d.HookPayoff, d.EditStyle)
 		if start == 0 {
@@ -208,7 +277,10 @@ func viralFittedScriptPrompt(script ViralScript, inputs *ViralScriptInputs, star
 		if shot.End <= float64(start) || shot.Start >= float64(end) {
 			continue
 		}
-		fmt.Fprintf(&out, "%g-%g秒：%s\n镜头：%s\n表演：%s\n证据：%s\n", max(0, shot.Start-float64(start)), min(float64(end-start), shot.End-float64(start)), shot.Visual, shot.Camera, shot.Performance, shot.Evidence)
+		fmt.Fprintf(&out, "%g-%g秒：%s\n镜头：%s\n表演：%s\n", max(0, shot.Start-float64(start)), min(float64(end-start), shot.End-float64(start)), shot.Visual, shot.Camera, shot.Performance)
+		if opLine := formatOperationSpecLine(shot.OperationSpec); opLine != "" {
+			fmt.Fprintln(&out, opLine)
+		}
 		if shot.Framing != "" {
 			fmt.Fprintf(&out, "构图：%s\n", shot.Framing)
 		}
@@ -234,6 +306,27 @@ func viralFittedScriptPrompt(script ViralScript, inputs *ViralScriptInputs, star
 	return viralUniquePrompt(out.String())
 }
 
+func normalizeShotVoiceoverForClarity(voiceover string) string {
+	s := strings.TrimSpace(voiceover)
+	if !strings.Contains(s, "/") && !strings.Contains(s, "／") {
+		return voiceover
+	}
+	normalized := strings.ReplaceAll(s, " ／ ", "\n")
+	normalized = strings.ReplaceAll(normalized, " / ", "\n")
+	normalized = strings.ReplaceAll(normalized, "／", "\n")
+	lines := strings.Split(normalized, "\n")
+	cleaned := make([]string, 0, len(lines))
+	for _, line := range lines {
+		if t := strings.TrimSpace(line); t != "" {
+			cleaned = append(cleaned, t)
+		}
+	}
+	if len(cleaned) <= 1 {
+		return voiceover
+	}
+	return strings.Join(cleaned, "\n")
+}
+
 func viralAutoFitScript(original ViralScript, inputs *ViralScriptInputs, allowed []int, maxSeconds int) (ViralScript, []ViralGenerateSegment, error) {
 	var script ViralScript
 	raw, err := json.Marshal(original)
@@ -242,6 +335,9 @@ func viralAutoFitScript(original ViralScript, inputs *ViralScriptInputs, allowed
 	}
 	if err = json.Unmarshal(raw, &script); err != nil {
 		return original, nil, err
+	}
+	for i := range script.Shots {
+		script.Shots[i].Voiceover = normalizeShotVoiceoverForClarity(script.Shots[i].Voiceover)
 	}
 	if len(allowed) == 0 {
 		return script, nil, BadAuthRequest("当前模型没有可用的视频时长")
@@ -253,7 +349,8 @@ func viralAutoFitScript(original ViralScript, inputs *ViralScriptInputs, allowed
 	if target > maxSeconds {
 		return script, nil, BadAuthRequest("保留完整台词需要的时长超过当前开放上限")
 	}
-	durations := viralGenerationSegmentsForScript(target, allowed, script)
+	segmentAllowed := viralPreferredSegmentAllowedForInputs(allowed, target, inputs)
+	durations := viralGenerationSegmentsForScript(target, segmentAllowed, script)
 	if len(durations) == 0 {
 		return script, nil, BadAuthRequest("完整剧本超过当前模型可生成的片段范围")
 	}
@@ -278,9 +375,9 @@ func viralExecutionPrompt(script ViralScript, inputs *ViralScriptInputs, segment
 			}
 		}
 	}
-	prompt := viralUniquePrompt(segment.Prompt, viralDeliveryInstructions(inputs), viralDramaDeliveryInstructions(inputs), viralRealismInstructions(inputs, params.GenerateAudio), viralReferenceBindingText(bindings, script.Shots, segment.Start, segment.End), styleBinding)
-	prompt = viralUniquePrompt(prompt, viralMissingDirection(script, prompt, segment.Start, segment.End), viralCreativeText(inputs.CreativeBrief))
-	if inputs.ConflictResolution != "" {
+	prompt := viralUniquePrompt(segment.Prompt, viralDeliveryInstructions(inputs), viralDramaDeliveryInstructions(inputs), viralRealismInstructionsForParams(inputs, params), viralReferenceBindingText(bindings, script.Shots, segment.Start, segment.End), styleBinding)
+	prompt = viralUniquePrompt(prompt, viralMissingDirection(script, prompt, segment.Start, segment.End), viralCreativeTextForExecution(inputs.CreativeBrief, inputs))
+	if inputs.ConflictResolution != "" && strings.TrimSpace(inputs.StudioStoryID) == "" {
 		prompt += "\n已确认的冲突处理：" + inputs.ConflictResolution
 	}
 	if retained := segment.End - segment.Start; retained < segment.Seconds {
@@ -302,7 +399,7 @@ func viralNaturalTextCut(runes []rune, limit int) int {
 // pieces in consecutive shots. Speech occurs once, never once per text piece.
 func viralSplitDenseShot(script ViralScript, index int, inputs *ViralScriptInputs, allowed []int, fits func(ViralScript, ViralGenerateSegment) bool) (ViralScript, bool) {
 	shot := script.Shots[index]
-	text := viralUniquePrompt(shot.Visual, "镜头："+shot.Camera, "表演："+shot.Performance, "证据："+shot.Evidence, "声音："+shot.Sound, "衔接："+shot.Transition)
+	text := viralUniquePrompt(shot.Visual, "镜头："+shot.Camera, "表演："+shot.Performance, "声音："+shot.Sound, "衔接："+shot.Transition)
 	base := script
 	// Global descriptions are carried into the same continuation rather than
 	// silently discarded when they themselves exceed one provider request.
@@ -314,7 +411,7 @@ func viralSplitDenseShot(script ViralScript, index int, inputs *ViralScriptInput
 		if len(lighting) > 0 && strings.HasPrefix(lighting[0], studioRenderPrefix) {
 			base.SceneLighting = lighting[:1:1]
 			lighting = lighting[1:]
-			text = viralUniquePrompt("镜头："+shot.Camera, shot.Visual, "表演："+shot.Performance, "证据："+shot.Evidence, "声音："+shot.Sound, "衔接："+shot.Transition, strings.Join(script.Overview, "；"), strings.Join(lighting, "；"))
+			text = viralUniquePrompt("镜头："+shot.Camera, shot.Visual, "表演："+shot.Performance, "声音："+shot.Sound, "衔接："+shot.Transition, strings.Join(script.Overview, "；"), strings.Join(lighting, "；"))
 		} else {
 			text = viralUniquePrompt(strings.Join(script.Overview, "；"), strings.Join(lighting, "；"), text)
 		}

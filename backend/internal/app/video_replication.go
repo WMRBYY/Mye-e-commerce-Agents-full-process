@@ -59,6 +59,11 @@ type VideoReplicationParameters struct {
 	Viral           *ViralPlanOptions        `json:"viral,omitempty"`
 	// ViralSource 是爆款策划生成项目对应的策划草稿项目 ID：生成项目按选中的脚本逐段提交，不走复刻分析。
 	ViralSource    string `json:"viralSource,omitempty"`
+	WorkCategory   string `json:"workCategory,omitempty"`
+	WorkTemplate   string `json:"workTemplate,omitempty"`
+	BGMMode        string `json:"bgmMode,omitempty"`
+	BGMResourceID  string `json:"bgmResourceId,omitempty"`
+	AIDisclaimer   bool   `json:"aiDisclaimer,omitempty"`
 	Model          string `json:"model,omitempty"`
 	LogicalModelID string `json:"logicalModelId,omitempty"`
 	ChannelID      string `json:"channelId,omitempty"`
@@ -186,16 +191,18 @@ type VideoReplicationVideoAnalysis struct {
 }
 
 type VideoReplicationSummary struct {
-	CreativeBrief *ViralCreativeBrief             `json:"creativeBrief,omitempty"`
-	Delivery      *VideoReplicationSpeechDelivery `json:"delivery,omitempty"`
-	Structure     string                          `json:"structure,omitempty"`
-	Rhythm        string                          `json:"rhythm,omitempty"`
-	EditingPace   string                          `json:"editingPace,omitempty"`
-	Style         string                          `json:"style,omitempty"`
-	Mood          string                          `json:"mood,omitempty"`
-	Hook          string                          `json:"hook,omitempty"`
-	Subtitles     string                          `json:"subtitles,omitempty"`
-	Voiceover     string                          `json:"voiceover,omitempty"`
+	CreativeBrief  *ViralCreativeBrief             `json:"creativeBrief,omitempty"`
+	Delivery       *VideoReplicationSpeechDelivery `json:"delivery,omitempty"`
+	Structure      string                          `json:"structure,omitempty"`
+	Rhythm         string                          `json:"rhythm,omitempty"`
+	EditingPace    string                          `json:"editingPace,omitempty"`
+	Style          string                          `json:"style,omitempty"`
+	Mood           string                          `json:"mood,omitempty"`
+	Hook           string                          `json:"hook,omitempty"`
+	Subtitles      string                          `json:"subtitles,omitempty"`
+	Voiceover      string                          `json:"voiceover,omitempty"`
+	RawEnvironment string                          `json:"rawEnvironment,omitempty"`
+	OperationClips []ReferenceOperationClip        `json:"operationClips,omitempty"`
 }
 
 // 表达节奏来自原视频音轨与动作，不作为新商品优惠事实。
@@ -324,6 +331,19 @@ type VideoReplicationShot struct {
 	// SceneEdits 是识图看本段关键帧后，按用户补充要求逐个点名的元素替换（「位置+原元素→新元素」，用「；」分隔）。
 	// 只写一句「所有梨换成香蕉」时，视频模型只改最显眼的几个，没点名的梨原样保留。
 	SceneEdits string `json:"sceneEdits,omitempty"`
+	// 混合制作与跨镜隔离字段（全品类通用）
+	ProductionMode     string                  `json:"productionMode,omitempty"` // ai_original | reference_driven | real_clip_bg_replace
+	SceneName          string                  `json:"sceneName,omitempty"`
+	RefClipID          string                  `json:"refClipId,omitempty"`
+	RefVideoResourceID string                  `json:"refVideoResourceId,omitempty"`
+	RefClipStartMs     int64                   `json:"refClipStartMs,omitempty"`
+	RefClipEndMs       int64                   `json:"refClipEndMs,omitempty"`
+	RefForegroundBox   *VideoReplicationRegion `json:"refForegroundBox,omitempty"`
+	TargetSceneImageID string                  `json:"targetSceneImageId,omitempty"`
+	AnchorResourceID   string                  `json:"anchorResourceId,omitempty"`
+	TargetSceneDesc    string                  `json:"targetSceneDesc,omitempty"`
+	AllowRefVideo      bool                    `json:"allowRefVideo,omitempty"`
+	ChainFromPrev      bool                    `json:"chainFromPrev,omitempty"`
 }
 
 // VideoReplicationElement 是一条元素替换：原片里的 From 全片统一换成 To；ResourceID 是 To 的元素参考图（可空，空时只用文字）。
@@ -503,6 +523,7 @@ func applyVideoReplicationInput(project *model.VideoReplicationProject, input Vi
 	}
 	if input.Parameters != nil {
 		params := *input.Parameters
+		sanitizeClientViralPlanOptions(&params)
 		if err := validateVideoReplicationParameters(&params); err != nil {
 			return err
 		}
@@ -559,14 +580,16 @@ func validateVideoReplicationParameters(params *VideoReplicationParameters) erro
 	default:
 		return BadAuthRequest("声音选项无效")
 	}
-	params.SubjectHint = strings.TrimSpace(params.SubjectHint)
-	if utf8.RuneCountInString(params.SubjectHint) > 10 || strings.Contains(params.SubjectHint, "://") {
-		return BadAuthRequest("商品主体最多 10 个字")
+	params.SubjectHint = strings.Join(strings.Fields(params.SubjectHint), " ")
+	if strings.Contains(params.SubjectHint, "://") {
+		return BadAuthRequest("商品主体格式无效")
 	}
-	params.ProductName = strings.TrimSpace(params.ProductName)
-	if utf8.RuneCountInString(params.ProductName) > 60 || strings.ContainsFunc(params.ProductName, unicode.IsControl) {
-		return BadAuthRequest("商品名称最多 60 个字，请填写单行名称")
+	params.SubjectHint = videoReplicationClipRunes(params.SubjectHint, 60)
+	params.ProductName = strings.Join(strings.Fields(params.ProductName), " ")
+	if strings.ContainsFunc(params.ProductName, unicode.IsControl) {
+		return BadAuthRequest("商品名称格式无效")
 	}
+	params.ProductName = videoReplicationClipRunes(params.ProductName, 80)
 	switch params.ReferenceMode {
 	case "", "reference", "first_frame", "none":
 	default:
@@ -715,6 +738,26 @@ func videoReplicationWorkspace(params VideoReplicationParameters) string {
 	return "video"
 }
 
+func (s *Service) maybeExpireStuckVideoReplicationAnalysis(userID string, project *model.VideoReplicationProject) (*model.VideoReplicationProject, error) {
+	if project == nil || project.Status != model.VideoReplicationStatusAnalyzing {
+		return project, nil
+	}
+	now := time.Now()
+	if project.AnalysisLeaseUntil == nil || project.AnalysisLeaseUntil.Before(now) {
+		if err := s.repo.ExpireVideoReplicationAnalysis(userID, project.ID); err != nil {
+			return project, err
+		}
+		return s.repo.VideoReplicationProject(userID, project.ID)
+	}
+	if !isVideoReplicationAnalysisActive(project.ID) && now.Sub(project.UpdatedAt) > videoReplicationAnalysisStaleAfter {
+		if err := s.repo.ExpireStaleVideoReplicationAnalysis(userID, project.ID, now.Add(-videoReplicationAnalysisStaleAfter)); err != nil {
+			return project, err
+		}
+		return s.repo.VideoReplicationProject(userID, project.ID)
+	}
+	return project, nil
+}
+
 // VideoReplicationProject 读取项目并同步镜头任务与合成任务的最新状态。
 func (s *Service) VideoReplicationProject(userID, id string) (*VideoReplicationProjectView, error) {
 	if err := s.requireVideoReplication(); err != nil {
@@ -724,13 +767,8 @@ func (s *Service) VideoReplicationProject(userID, id string) (*VideoReplicationP
 	if err != nil {
 		return nil, videoReplicationNotFound(err)
 	}
-	if project.Status == model.VideoReplicationStatusAnalyzing && (project.AnalysisLeaseUntil == nil || project.AnalysisLeaseUntil.Before(time.Now())) {
-		if err := s.repo.ExpireVideoReplicationAnalysis(userID, id); err != nil {
-			return nil, err
-		}
-		if project, err = s.repo.VideoReplicationProject(userID, id); err != nil {
-			return nil, err
-		}
+	if project, err = s.maybeExpireStuckVideoReplicationAnalysis(userID, project); err != nil {
+		return nil, err
 	}
 	if project.Stage == viralDirectSubmitting && time.Since(project.UpdatedAt) > videoReplicationAnalysisLease {
 		if err := s.repo.FinishViralDirectSubmission(userID, id, project.StoryboardRevision, "视频提交中断", "脚本已保存。请先查看视频作品中的提交记录，再决定是否重新生成"); err != nil {
@@ -775,14 +813,9 @@ func (s *Service) VideoReplicationGallery(userID string, limit int) ([]*VideoRep
 			defer func() { <-sem }()
 			defer func() { _ = recover() }()
 			project := &projects[index]
-			if project.Status == model.VideoReplicationStatusAnalyzing && (project.AnalysisLeaseUntil == nil || project.AnalysisLeaseUntil.Before(time.Now())) {
-				if s.repo.ExpireVideoReplicationAnalysis(userID, project.ID) != nil {
-					return
-				}
-				refreshed, err := s.repo.VideoReplicationProject(userID, project.ID)
-				if err != nil {
-					return
-				}
+			if refreshed, err := s.maybeExpireStuckVideoReplicationAnalysis(userID, project); err != nil {
+				return
+			} else {
 				project = refreshed
 			}
 			if s.syncVideoReplication(context.Background(), project) != nil {

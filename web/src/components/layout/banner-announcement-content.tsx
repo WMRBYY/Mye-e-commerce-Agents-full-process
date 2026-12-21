@@ -2,9 +2,11 @@ import { ArrowUpRight, ChevronRight, Gift, Megaphone, Rocket, TriangleAlert, X }
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 
+import "@/themes/longying-ink/fonts.css";
+import "@/themes/yunhe-xianguan/fonts.css";
 import { bannerNoticeSurfaceCSS, normalizeBannerNoticeType, type BannerNoticeType } from "@/lib/announcements/banner-notice";
 import { BANNER_TITLE_DEFAULT_FONT_SIZE, bannerTitleRunStyle, type BannerTitleRun } from "@/lib/announcements/banner-title";
-import { BannerSideEffects } from "./banner-announcement-effects";
+import { BannerAmbientEffects } from "./banner-announcement-effects";
 import "./banner-announcement.css";
 
 const noticeIcons = {
@@ -69,9 +71,8 @@ export function BannerAnnouncementBar({ noticeType, title, runs, link, previewLi
             data-banner-preview={onDismiss ? undefined : ""}
             style={{ ...bannerAnnouncementBarStyle(type), fontSize: BANNER_TITLE_DEFAULT_FONT_SIZE }}
         >
+            <BannerAmbientEffects type={type} />
             <div className="banner-announcement-inner">
-                <BannerSideEffects key={`start:${animationKey}`} side="start" type={type} />
-                <BannerSideEffects key={`end:${animationKey}`} side="end" type={type} />
                 {clickable && link ? (
                     external ? (
                         <a className="banner-announcement-main" href={link} target="_blank" rel="noopener noreferrer">

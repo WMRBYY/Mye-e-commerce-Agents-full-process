@@ -7,13 +7,13 @@ import type { AiConfig } from "../src/stores/use-config-store";
 import { canvasDirectVideoPosterUrl } from "../src/lib/canvas/canvas-media-preview";
 
 test("direct posters preserve signed authorization and never rewrite unknown providers", () => {
-    const signed = "https://media.example.invalid/private/video.mp4?auth_key=example-signature";
+    const signed = "https://media.meiyeai.cn/private/video.mp4?auth_key=example-signature";
     const poster = new URL(canvasDirectVideoPosterUrl(signed));
     expect(poster.searchParams.get("auth_key")).toBe("example-signature");
     expect(poster.searchParams.get("x-oss-process")).toContain("video/snapshot,t_0");
     expect(canvasDirectVideoPosterUrl("https://other.example/video.mp4")).toBe("");
-    expect(canvasDirectVideoPosterUrl("https://media.example.invalid/private/image.png")).toBe("");
-    expect(canvasDirectVideoPosterUrl("http://media.example.invalid/private/video.mp4")).toBe("");
+    expect(canvasDirectVideoPosterUrl("https://media.meiyeai.cn/private/image.png")).toBe("");
+    expect(canvasDirectVideoPosterUrl("http://media.meiyeai.cn/private/video.mp4")).toBe("");
 });
 
 describe("工具箱预设业务恢复", () => {

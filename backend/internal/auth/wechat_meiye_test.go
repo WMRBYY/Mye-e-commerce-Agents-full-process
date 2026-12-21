@@ -30,8 +30,7 @@ func newWeChatTestService(t *testing.T) (*Service, *gorm.DB) {
 	t.Setenv("CANVAS_WECHAT_WEBSITE_REGISTRATION_ENABLED", "true")
 	t.Setenv("CANVAS_WECHAT_WEBSITE_APP_ID", "wx-test-site-app")
 	t.Setenv("CANVAS_WECHAT_WEBSITE_APP_SECRET", "isolated-test-secret")
-	t.Setenv("CANVAS_WECHAT_WEBSITE_REDIRECT_URI", "https://example.com/api/auth/wechat/callback")
-	t.Setenv("CANVAS_PUBLIC_BASE_URL", "https://example.com")
+	t.Setenv("CANVAS_WECHAT_WEBSITE_REDIRECT_URI", "https://meiyeai.cn/api/auth/wechat/callback")
 	mr, err := miniredis.Run()
 	if err != nil {
 		t.Fatal(err)
@@ -445,8 +444,7 @@ func TestWeChatWebsiteSwitchesFailClosed(t *testing.T) {
 }
 
 func TestWeChatAcceptanceCallbackRequiresExplicitSwitch(t *testing.T) {
-	t.Setenv("CANVAS_PUBLIC_BASE_URL", "https://example.com")
-	config := weChatConfig{AppID: "wx-test", AppSecret: "test-secret", RedirectURI: "https://example.com" + weChatAcceptanceCallbackPath}
+	config := weChatConfig{AppID: "wx-test", AppSecret: "test-secret", RedirectURI: "https://meiyeai.cn" + weChatAcceptanceCallbackPath}
 	if validWeChatConfig(config) {
 		t.Fatal("candidate callback accepted without the acceptance switch")
 	}

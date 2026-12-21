@@ -2398,3 +2398,42 @@ html.dark .ss-radio {
     background: var(--ms-surface);
     box-shadow: var(--ms-shadow);
 }
+.ss-lock-mode-bar {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 10px 14px;
+    border: 1px solid var(--ms-border);
+    border-radius: 12px;
+    background: rgba(255, 255, 255, 0.03);
+}
+.ss-lock-mode-bar[data-locked="true"] {
+    border-color: rgba(163, 230, 53, 0.35);
+    background: rgba(163, 230, 53, 0.06);
+}
+.ss-lock-mode-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+}
+.ss-lock-mode-head small {
+    color: var(--ms-muted);
+    font-size: 12px;
+    line-height: 1.45;
+}
+.ss-lock-mode-badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 600;
+    background: rgba(255, 255, 255, 0.08);
+    color: var(--ms-text);
+    white-space: nowrap;
+}
+.ss-lock-mode-bar[data-locked="true"] .ss-lock-mode-badge {
+    background: rgba(163, 230, 53, 0.16);
+    color: var(--ms-accent-text, #d9f99d);
+}

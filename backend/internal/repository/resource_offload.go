@@ -62,6 +62,57 @@ func (r *Repository) ClaimNextResourceOffloadJob(owner string, leaseDuration tim
 	return &job, nil
 }
 
+// ResourceOffloadJobByResourceID returns the offload job record for a specific resource, if any.
+func (r *Repository) ResourceOffloadJobByResourceID(resourceID string) (*model.ResourceOffloadJob, error) {
+	var job model.ResourceOffloadJob
+	result := r.db.Where("resource_id = ?", resourceID).Limit(1).Find(&job)
+	if result.Error != nil || result.RowsAffected == 0 {
+		return nil, result.Error
+	}
+	return &job, nil
+}
+
+// ClaimResourceOffloadJobByResourceID atomically claims a pending or expired processing
+// offload job for a single resource so provider URL issuance can finish uploading it synchronously.
+func (r *Repository) ClaimResourceOffloadJobByResourceID(resourceID, owner string, leaseDuration time.Duration) (*model.ResourceOffloadJob, error) {
+	var job model.ResourceOffloadJob
+	now := time.Now()
+	err := r.db.Transaction(func(tx *gorm.DB) error {
+		available := "resource_id = ? AND (status = ? OR (status = ? AND (lease_expires_at IS NULL OR lease_expires_at <= ?)))"
+		query := tx.Where(available, resourceID, model.ResourceOffloadStatusPending, model.ResourceOffloadStatusProcessing, now).Limit(1)
+		if r.Dialect() == "postgres" {
+			query = query.Clauses(clause.Locking{Strength: "UPDATE", Options: "SKIP LOCKED"})
+		}
+		result := query.Find(&job)
+		if result.Error != nil || result.RowsAffected == 0 {
+			return result.Error
+		}
+		claim := tx.Model(&model.ResourceOffloadJob{}).Where("id = ?", job.ID)
+		if r.Dialect() != "postgres" {
+			claim = claim.Where("status = ? OR (status = ? AND (lease_expires_at IS NULL OR lease_expires_at <= ?))", model.ResourceOffloadStatusPending, model.ResourceOffloadStatusProcessing, now)
+		}
+		updated := claim.Updates(map[string]any{
+			"status":           model.ResourceOffloadStatusProcessing,
+			"attempts":         gorm.Expr("attempts + ?", 1),
+			"lease_owner":      owner,
+			"lease_expires_at": now.Add(leaseDuration),
+			"updated_at":       now,
+		})
+		if updated.Error != nil {
+			return updated.Error
+		}
+		if updated.RowsAffected == 0 {
+			job = model.ResourceOffloadJob{}
+			return nil
+		}
+		return tx.First(&job, "id = ?", job.ID).Error
+	})
+	if err != nil || job.ID == "" {
+		return nil, err
+	}
+	return &job, nil
+}
+
 func (r *Repository) RetryResourceOffloadJob(id, owner, code, message string, nextAttemptAt time.Time) error {
 	return r.db.Model(&model.ResourceOffloadJob{}).
 		Where("id = ? AND lease_owner = ?", id, owner).

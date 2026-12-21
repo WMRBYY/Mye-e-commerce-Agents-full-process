@@ -130,7 +130,12 @@ func (s *Service) createWorkbenchTask(userID string, req WorkbenchTaskInput, tra
 		}
 	}
 	projectID := strings.TrimSpace(req.EcommerceProjectID)
-	if err := s.requireTaskGenerationFeatures(userID, "", "canvas_"+req.Kind, "", req.Kind, map[string]any{"metadata": map[string]any{"ecommerceProjectId": projectID}}, prepare != nil && prepare.Ecommerce); err != nil {
+	vrProjectID := strings.TrimSpace(req.VideoReplicationProjectID)
+	meta := map[string]any{"ecommerceProjectId": projectID}
+	if vrProjectID != "" {
+		meta["videoReplicationProjectId"] = vrProjectID
+	}
+	if err := s.requireTaskGenerationFeatures(userID, "", "canvas_"+req.Kind, "", req.Kind, map[string]any{"metadata": meta}, prepare != nil && prepare.Ecommerce); err != nil {
 		return nil, err
 	}
 	if req.Kind != WorkbenchKindImage && req.Kind != WorkbenchKindVideo {
@@ -158,6 +163,9 @@ func (s *Service) createWorkbenchTask(userID string, req WorkbenchTaskInput, tra
 	}
 	if projectID != "" {
 		resolved.Input["metadata"].(map[string]any)["ecommerceProjectId"] = projectID
+	}
+	if vrProjectID != "" {
+		resolved.Input["metadata"].(map[string]any)["videoReplicationProjectId"] = vrProjectID
 	}
 	if len(req.ProviderOptions) > 0 {
 		options := make(map[string]any, len(req.ProviderOptions))

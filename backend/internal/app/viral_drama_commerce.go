@@ -3,6 +3,7 @@ package app
 import (
 	"encoding/json"
 	"fmt"
+	"strconv"
 	"strings"
 
 	"yingce/backend/internal/model"
@@ -100,7 +101,13 @@ func viralDramaBatchMatches(inputs *ViralScriptInputs, options *ViralPlanOptions
 }
 
 func viralDramaDeliveryInstructions(inputs *ViralScriptInputs) string {
-	if inputs == nil || inputs.Format != viraldirector.DramaCommerceFormat {
+	if inputs == nil {
+		return ""
+	}
+	if inputs.Format != viraldirector.DramaCommerceFormat {
+		if strings.Contains(inputs.studioChoicesPrompt, "科普带货") || strings.Contains(inputs.studioChoicesPrompt, "外星") {
+			return "\n外星人科普带货：商品外观来自参考图，外星研究员与地球角色身份跨镜头一致；青色全息示意、缩微/巨物道具与@图片1实物严格分层，不改包装本色或Logo。"
+		}
 		return ""
 	}
 	if inputs.DramaStyle == "reference" {
@@ -136,4 +143,58 @@ func viralDramaIdentityBindings(inputs *ViralScriptInputs, materials []ViralMate
 		lines = append(lines, fmt.Sprintf("角色参考 @图片%d：%s。以该图锁定脸型、五官比例、发际线和辨识点；保持同一角色，禁止与其他角色换脸。衣服、鞋、发型及配饰沿用参考，只有剧本明确的状态变化可以更新造型，脸保持不变。", index+1, videoReplicationClipRunes(description, 400)))
 	}
 	return "\n\n## 全片人物与造型连续性\n" + strings.Join(lines, "\n")
+}
+
+func viralUsesSegmentIdentityLocks(inputs *ViralScriptInputs) bool {
+	if inputs == nil {
+		return false
+	}
+	return inputs.Format == viraldirector.DramaCommerceFormat ||
+		strings.TrimSpace(inputs.StudioStoryID) != "" ||
+		strings.Contains(inputs.studioChoicesPrompt, "科普带货") ||
+		strings.Contains(inputs.studioChoicesPrompt, "外星") ||
+		strings.Contains(inputs.studioChoicesPrompt, "短剧")
+}
+
+// viralSegmentIdentityBindings binds ONLY the character @图片N references
+// actually cited in a single segment's prompt so off-screen characters never
+// bleed into other segments or waste provider reference slots.
+func viralSegmentIdentityBindings(inputs *ViralScriptInputs, materials []ViralMaterialAnalysis, images []model.VideoReplicationAsset, segmentPrompt string) string {
+	if !viralUsesSegmentIdentityLocks(inputs) {
+		return ""
+	}
+	used := map[int]bool{}
+	for _, match := range viralImageMention.FindAllStringSubmatch(segmentPrompt, -1) {
+		if idx, err := strconv.Atoi(match[1]); err == nil && idx >= 1 && idx <= len(images) {
+			used[idx] = true
+		}
+	}
+	if len(used) == 0 {
+		return ""
+	}
+	descriptions := make(map[string]string, len(materials))
+	for _, material := range materials {
+		descriptions[material.ResourceID] = material.Description
+	}
+	var lines []string
+	for index, image := range images {
+		slot := index + 1
+		if !used[slot] {
+			continue
+		}
+		description := strings.TrimSpace(descriptions[image.ResourceID])
+		tagEnd := strings.Index(description, "】")
+		if tagEnd < 0 || !strings.Contains(description[:tagEnd], "人物") {
+			continue
+		}
+		extra := ""
+		if strings.Contains(description, "外星") || strings.Contains(description, "科幻") {
+			extra = "外星/科幻角色严格锁定肤色质感、头饰耳部轮廓与服饰材质，拒绝卡通化漂移；"
+		}
+		lines = append(lines, fmt.Sprintf("角色参考 @图片%d：%s。锁定脸型、五官比例、发际线与服饰造型，%s禁止换脸或与其他角色混淆。", slot, videoReplicationClipRunes(description, 320), extra))
+	}
+	if len(lines) == 0 {
+		return ""
+	}
+	return "\n【本段角色一致性锁】\n" + strings.Join(lines, "\n")
 }

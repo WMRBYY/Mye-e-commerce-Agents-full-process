@@ -231,8 +231,8 @@ func downloadRemoteResource(rawURL string, maxBytes int64) (remoteResourcePayloa
 	if idx := strings.Index(mimeType, ";"); idx >= 0 {
 		mimeType = strings.TrimSpace(mimeType[:idx])
 	}
-	if mimeType == "" || mimeType == "application/octet-stream" {
-		mimeType = http.DetectContentType(data)
+	if isGenericOctetStreamMIME(mimeType) {
+		mimeType = detectSniffedMediaMIME(data)
 	}
 	fileName := path.Base(parsed.Path)
 	if fileName == "" || fileName == "." || !strings.Contains(fileName, ".") {

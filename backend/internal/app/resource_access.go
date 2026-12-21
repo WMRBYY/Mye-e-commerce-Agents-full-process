@@ -117,6 +117,7 @@ func (s *Service) resolveResourceAccessWithStorage(resource *model.Resource, opt
 	if resource == nil {
 		return nil, NotFound("资源不存在")
 	}
+	orig := resource
 	resolved := *resource
 	if err := s.repo.ResolveResourceObject(&resolved); err != nil {
 		return nil, err
@@ -157,6 +158,13 @@ func (s *Service) resolveResourceAccessWithStorage(resource *model.Resource, opt
 	if (options.Variant == assets.VariantThumbnail || options.Variant == assets.VariantThumbnailSmall) && thumbnailPending(resource) {
 		// 让首次展示等待服务器本地副本就绪，避免浏览器先从 OSS/CDN 拉取原图。
 		s.ensureResourceThumbnail(resource)
+		if orig != nil {
+			orig.ThumbnailStatus = resource.ThumbnailStatus
+			orig.ThumbnailMimeType = resource.ThumbnailMimeType
+			orig.ThumbnailSize = resource.ThumbnailSize
+			orig.ThumbnailWidth = resource.ThumbnailWidth
+			orig.ThumbnailHeight = resource.ThumbnailHeight
+		}
 	}
 	access, err := assets.ResolveAccess(resource, setting, options, time.Now().UTC(), func(variant assets.ResourceVariant, expires time.Time) (string, error) {
 		if options.Purpose == assets.PurposePSDLayer || options.Purpose == assets.PurposeEcommerceExport {

@@ -187,11 +187,13 @@ type ViralCaptionCue struct {
 }
 
 type ViralCaptionPlan struct {
-	Style    string            `json:"style"`
-	Font     string            `json:"font,omitempty"`
-	Cues     []ViralCaptionCue `json:"cues"`
-	Design   *ViralTextDesign  `json:"design,omitempty"`
-	Overlays []ViralOverlayCue `json:"overlays,omitempty"`
+	Style        string            `json:"style"`
+	Font         string            `json:"font,omitempty"`
+	Cues         []ViralCaptionCue `json:"cues"`
+	Design       *ViralTextDesign  `json:"design,omitempty"`
+	Overlays     []ViralOverlayCue `json:"overlays,omitempty"`
+	AIDisclaimer bool              `json:"aiDisclaimer,omitempty"`
+	DurationMs   int64             `json:"durationMs,omitempty"`
 }
 
 func viralDirectorExecution(script ViralScript, start, end int) string {
@@ -249,7 +251,13 @@ func buildViralCaptionPlan(script ViralScript, inputs *ViralScriptInputs) *Viral
 	if inputs == nil {
 		return nil
 	}
-	plan := &ViralCaptionPlan{Style: firstNonEmpty(inputs.SubtitleStyle, "auto"), Font: firstNonEmpty(inputs.SubtitleFont, "auto"), Cues: []ViralCaptionCue{}, Design: normalizeViralTextDesign(script.TextDesign)}
+	plan := &ViralCaptionPlan{
+		Style:        firstNonEmpty(inputs.SubtitleStyle, "auto"),
+		Font:         firstNonEmpty(inputs.SubtitleFont, "auto"),
+		Cues:         []ViralCaptionCue{},
+		Design:       normalizeViralTextDesign(script.TextDesign),
+		AIDisclaimer: inputs.AIDisclaimer,
+	}
 	if inputs.Subtitles && !inputs.DisplayOnly && inputs.GenerateAudio {
 		for _, shot := range script.Shots {
 			spoken := strings.TrimSpace(viralVoiceLabel.ReplaceAllString(shot.Voiceover, ""))
@@ -261,7 +269,7 @@ func buildViralCaptionPlan(script ViralScript, inputs *ViralScriptInputs) *Viral
 	if inputs.TextOverlays {
 		plan.Overlays = viralOverlayCues(script.Shots)
 	}
-	if len(plan.Cues) == 0 && len(plan.Overlays) == 0 {
+	if len(plan.Cues) == 0 && len(plan.Overlays) == 0 && !plan.AIDisclaimer {
 		return nil
 	}
 	return plan
@@ -289,7 +297,7 @@ func viralTextNeedsCompose(script ViralScript, inputs *ViralScriptInputs) bool {
 }
 
 func viralCaptionASS(plan *ViralCaptionPlan, width, height int) (string, error) {
-	if plan == nil || (len(plan.Cues) == 0 && len(plan.Overlays) == 0) {
+	if plan == nil || (len(plan.Cues) == 0 && len(plan.Overlays) == 0 && !plan.AIDisclaimer) {
 		return "", nil
 	}
 	family, bold, err := viralTextFace(viralSubtitleFont(plan))
@@ -297,15 +305,24 @@ func viralCaptionASS(plan *ViralCaptionPlan, width, height int) (string, error) 
 		return "", err
 	}
 	size := max(32, height/24)
-	outline, margin := 2, max(54, height/16)
+	primaryColor := "&H00FFFFFF"
+	outline, shadow, margin := 2, 0, max(54, height/16)
 	switch viralSubtitleStyle(plan) {
 	case "editorial":
-		size, outline, margin = max(29, height/29), 1, max(80, height/10)
+		size, outline, shadow, margin = max(29, height/29), 1, 0, max(80, height/10)
 		if bold < 0 {
 			bold = 0
 		}
 	case "bold":
-		size, outline, margin = max(38, height/19), 3, max(60, height/15)
+		// High-contrast Douyin warm-yellow fill (BGR #75F2FF -> RGB #FFF275) with thick dark border.
+		size, primaryColor, outline, shadow, margin = max(38, height/19), "&H0075F2FF", 3, 1, max(60, height/15)
+	}
+	marginX, marginV := margin, margin
+	if height > width {
+		// Vertical 9:16 Douyin safe zone: keep captions above bottom UI chrome
+		// (~20% bottom) and clear of right-rail interaction buttons.
+		marginV = max(marginV, height/5)
+		marginX = max(marginX, width/11)
 	}
 	overlayStyles, err := viralOverlayStyles(plan.Design, plan.Overlays, width, height)
 	if err != nil {
@@ -313,9 +330,32 @@ func viralCaptionASS(plan *ViralCaptionPlan, width, height int) (string, error) 
 	}
 	var out strings.Builder
 	fmt.Fprintf(&out, "[Script Info]\nScriptType: v4.00+\nPlayResX: %d\nPlayResY: %d\nScaledBorderAndShadow: yes\nWrapStyle: 2\n\n[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n", width, height)
-	fmt.Fprintf(&out, "Style: Default,%s,%d,&H00FFFFFF,&H00FFFFFF,&HCC101010,&H66000000,%d,0,1,%d,0,2,%d,%d,%d,1\n", family, size, bold, outline, margin, margin, margin)
+	fmt.Fprintf(&out, "Style: Default,%s,%d,%s,%s,&HCC101010,&H66000000,%d,0,1,%d,%d,2,%d,%d,%d,1\n", family, size, primaryColor, primaryColor, bold, outline, shadow, marginX, marginX, marginV)
+	if plan.AIDisclaimer {
+		discSize := max(18, height/56)
+		discMarginV := max(24, height/28)
+		discMarginX := max(24, width/16)
+		fmt.Fprintf(&out, "Style: Disclaimer,%s,%d,&H45FFFFFF,&H45FFFFFF,&H99000000,&H00000000,0,0,1,1,0,8,%d,%d,%d,1\n", family, discSize, discMarginX, discMarginX, discMarginV)
+	}
 	out.WriteString(overlayStyles)
 	out.WriteString("\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n")
+	if plan.AIDisclaimer {
+		discEnd := plan.DurationMs
+		for _, cue := range plan.Cues {
+			if cue.EndMs > discEnd {
+				discEnd = cue.EndMs
+			}
+		}
+		for _, cue := range plan.Overlays {
+			if cue.EndMs > discEnd {
+				discEnd = cue.EndMs
+			}
+		}
+		if discEnd <= 0 {
+			discEnd = 600000
+		}
+		fmt.Fprintf(&out, "Dialogue: 1,0:00:00.00,%s,Disclaimer,,0,0,0,,%s\n", viralASSTime(discEnd), escapeViralASS(douyinDisclaimerText))
+	}
 	for _, cue := range plan.Cues {
 		if cue.EndMs <= cue.StartMs || strings.TrimSpace(cue.Text) == "" {
 			continue
@@ -391,7 +431,7 @@ func storyboardViralCaptions(project *model.VideoReplicationProject) *ViralCapti
 	if json.Unmarshal([]byte(project.StoryboardJSON), &storyboard) != nil || storyboard.ViralCaptions == nil {
 		return nil
 	}
-	if !videoReplicationParameters(project).Subtitles && len(storyboard.ViralCaptions.Overlays) == 0 {
+	if !videoReplicationParameters(project).Subtitles && len(storyboard.ViralCaptions.Overlays) == 0 && !storyboard.ViralCaptions.AIDisclaimer {
 		return nil
 	}
 	return storyboard.ViralCaptions

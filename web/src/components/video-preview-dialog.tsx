@@ -1,10 +1,10 @@
-import { useRef } from "react";
+import { useRef, type ReactNode } from "react";
 import { AppModal } from "@/components/ui/product/app-modal/app-modal";
 import { VideoPlayer } from "@/components/video-player";
 import "./video-preview-dialog.css";
 
 /** 作品预览统一在弹窗内播放，关闭时卸载播放器并停止声音。 */
-export function VideoPreviewDialog({ open, src, title = "视频预览", onClose }: { open: boolean; src: string; title?: string; onClose: () => void }) {
+export function VideoPreviewDialog({ open, src, title = "视频预览", extraAction, onClose }: { open: boolean; src: string; title?: string; extraAction?: ReactNode; onClose: () => void }) {
     const stage = useRef<HTMLDivElement>(null);
     return (
         <AppModal
@@ -41,7 +41,8 @@ export function VideoPreviewDialog({ open, src, title = "视频预览", onClose 
                 </div>
             ) : null}
             <div className="video-preview-shortcuts">
-                空格 播放 / 暂停<span>Esc 关闭</span>
+                <span>空格 播放 / 暂停 · Esc 关闭</span>
+                {extraAction}
             </div>
         </AppModal>
     );

@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+	"time"
 )
 
 // 小红书：App「复制链接」得到 xhslink.com 短链，跳转到带 xsec_token 的笔记页。访客必须用移动端 UA（桌面 UA 会被转到登录页），
@@ -69,11 +70,18 @@ type xhsStream struct {
 }
 
 type xhsNote struct {
-	NoteID string `json:"noteId"`
-	Type   string `json:"type"`
-	Title  string `json:"title"`
-	Desc   string `json:"desc"`
-	User   struct {
+	NoteID       string `json:"noteId"`
+	Type         string `json:"type"`
+	Title        string `json:"title"`
+	Desc         string `json:"desc"`
+	Time         int64  `json:"time"`
+	InteractInfo *struct {
+		LikedCount     string `json:"likedCount"`
+		CollectedCount string `json:"collectedCount"`
+		CommentCount   string `json:"commentCount"`
+		ShareCount     string `json:"shareCount"`
+	} `json:"interactInfo"`
+	User struct {
 		Nickname string `json:"nickname"`
 		NickName string `json:"nickName"`
 	} `json:"user"`
@@ -150,6 +158,25 @@ func parseXiaohongshuPage(body []byte, id string) (*Result, error) {
 		return nil, newError(ErrNotVideo, "这条小红书笔记是图文，没有可用的视频", nil)
 	}
 	result := &Result{Meta: Metadata{ID: firstNonEmpty(note.NoteID, id), Title: firstNonEmpty(note.Title, clip(note.Desc, 60)), Author: firstNonEmpty(note.User.Nickname, note.User.NickName)}}
+	if note.Time > 0 {
+		ts := note.Time
+		if ts > 1e11 {
+			ts = ts / 1000
+		}
+		t := time.Unix(ts, 0).UTC()
+		result.Meta.PublishedAt = &t
+	}
+	if note.InteractInfo != nil {
+		stats := &WorkStats{
+			Likes:     parseCompactCount(note.InteractInfo.LikedCount),
+			Favorites: parseCompactCount(note.InteractInfo.CollectedCount),
+			Comments:  parseCompactCount(note.InteractInfo.CommentCount),
+			Shares:    parseCompactCount(note.InteractInfo.ShareCount),
+		}
+		if !stats.empty() {
+			result.Meta.Stats = stats
+		}
+	}
 	if seconds := firstPositive(note.Video.Capa.Duration, note.Video.Media.Video.Duration); seconds > 0 {
 		result.Meta.DurationMs = int64(seconds * 1000)
 	}

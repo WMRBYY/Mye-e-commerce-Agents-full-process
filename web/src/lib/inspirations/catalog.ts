@@ -30,7 +30,7 @@ export const inspirationSources: Record<InspirationSourceId, InspirationSourceIn
         name: "awesome-seedance",
         repository: "https://github.com/LearnPrompt/awesome-seedance",
         license: "CC BY 4.0",
-        notice: "提示词整理内容来自 awesome-seedance（数据每日同步自 goodcase-ai.relay.example.invalid），按其 CC BY 4.0 条款署名。经授权的视频由美叶 AI 阿里云 CDN 分发；原视频及封面的权利以原作者授权为准。",
+        notice: "提示词整理内容来自 awesome-seedance（数据每日同步自 goodcase.ai），按其 CC BY 4.0 条款署名。经授权的视频由美叶 AI 阿里云 CDN 分发；原视频及封面的权利以原作者授权为准。",
     },
     haohaoxue: {
         label: "好好学 AI · 图片提示词",

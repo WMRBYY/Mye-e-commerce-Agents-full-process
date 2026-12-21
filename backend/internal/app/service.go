@@ -28,6 +28,8 @@ import (
 	"yingce/backend/internal/tools"
 	"yingce/backend/internal/videoparser"
 	"yingce/backend/internal/workbench"
+
+	"golang.org/x/sync/singleflight"
 )
 
 type Service struct {
@@ -136,8 +138,11 @@ type Service struct {
 	dramaTailFrameHook func(userID, resourceID string, contentDurationMs int64) (string, error)
 	dramaTaskHook      func(userID string, req CreateTaskRequest, timeline *renderProject) (*model.Task, error)
 	// dramaTails 跟踪调度循环之外的尾帧抽取；dramaBackgroundRunner 为空时用后台 worker，测试替换为同步执行。
-	dramaTails            dramaTailWorker
-	dramaBackgroundRunner func(fn func()) bool
+	dramaTails               dramaTailWorker
+	dramaBackgroundRunner    func(fn func()) bool
+	derivedResourceFlight    singleflight.Group
+	derivedResourceWaitMax   time.Duration
+	derivedResourcePollEvery time.Duration
 }
 
 const taskWorkerConcurrency = 3

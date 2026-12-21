@@ -33,19 +33,40 @@ type videoReplicationInlineFrame struct {
 // videoReplicationInlineMedia 是一个参考视频的内嵌输入：按时间顺序的画面与完整音轨（mp3 base64，没有音轨时为空）。
 type videoReplicationInlineMedia struct {
 	DurationMs int64
+	FPS        float64
 	Frames     []videoReplicationInlineFrame
 	Audio      string
 	AudioLabel string
 }
 
+func videoReplicationInlineMaxFPS(durationMs int64, videoCount int) float64 {
+	if videoCount <= 1 && durationMs > 0 {
+		if durationMs <= 30_000 {
+			return 2.5
+		}
+		if durationMs <= 60_000 {
+			return 1.5
+		}
+	}
+	return 1.0
+}
+
 // prepareVideoReplicationInlineMedia 从参考视频抽取最多 maxFrames 帧（不超过 1 帧/秒）与 16 kHz 单声道音轨。
 func prepareVideoReplicationInlineMedia(ctx context.Context, ffmpegBin, source string, probe videoReplicationProbe, maxFrames int) (videoReplicationInlineMedia, error) {
+	return prepareVideoReplicationInlineMediaAtMaxFPS(ctx, ffmpegBin, source, probe, maxFrames, 1.0)
+}
+
+func prepareVideoReplicationInlineMediaAtMaxFPS(ctx context.Context, ffmpegBin, source string, probe videoReplicationProbe, maxFrames int, maxFPS float64) (videoReplicationInlineMedia, error) {
 	media := videoReplicationInlineMedia{DurationMs: probe.DurationMs}
 	if probe.DurationMs <= 0 || maxFrames <= 0 {
 		return media, fmt.Errorf("参考视频时长无效，无法抽取画面")
 	}
+	if maxFPS <= 0 {
+		maxFPS = 1.0
+	}
 	seconds := float64(probe.DurationMs) / 1000
-	fps := math.Min(1, float64(maxFrames)/seconds)
+	fps := math.Min(maxFPS, float64(maxFrames)/seconds)
+	media.FPS = fps
 	dir, err := os.MkdirTemp("", "yingce-video-inline-")
 	if err != nil {
 		return media, err

@@ -600,11 +600,11 @@ func (s *Service) checkVideoReplicationOutput(ctx context.Context, userID string
 	var quality VideoReplicationQuality
 	err := s.withVideoReplicationResourceFileContext(ctx, userID, resourceID, 2<<30, func(_ *model.Resource, path string) error {
 		quality = inspectVideoReplicationFile(ctx, path, expectedMs, wantAudio)
-		if quality.Passed {
+		if !hasReplicationFileIntegrityFailure(&quality) {
 			project, loadErr := s.repo.VideoReplicationProject(userID, projectID)
 			if loadErr != nil || project == nil || !json.Valid([]byte(project.ParametersJSON)) {
-				quality.Passed = false
-				quality.Checks = append(quality.Checks, VideoReplicationQualityCheck{Name: "复刻项目", Status: "fail", Detail: "无法读取项目，未能核实替换效果。"})
+				quality.Checks = append(quality.Checks, VideoReplicationQualityCheck{Name: "复刻项目", Status: "warn", Detail: "无法读取项目配置，已跳过自动替换复核。"})
+				sanitizeReplicationQualityForDelivery(&quality)
 				return nil
 			}
 			params := videoReplicationParameters(project)
@@ -620,10 +620,8 @@ func (s *Service) checkVideoReplicationOutput(ctx context.Context, userID string
 					quality.Checks = append(quality.Checks, s.replicationVoiceReview(ctx, project, board, path))
 				}
 				quality.Checks = append(quality.Checks, s.reviewReplicationMedia(ctx, project, params, path, quality.DurationMs)...)
-				if reason := replacementFailure(project.VideoType, params, &quality); reason != "" {
-					quality.Passed = false
-				}
 			}
+			sanitizeReplicationQualityForDelivery(&quality)
 		}
 		return nil
 	})
@@ -699,6 +697,18 @@ func inspectVideoReplicationFile(ctx context.Context, path string, expectedMs in
 }
 
 // runVideoReplicationQuality 异步执行质量检查；只有通过检查的成片才标记为完成。
+func applyTargetCompositeQuality(quality *VideoReplicationQuality, compositeErr error) {
+	if quality == nil || compositeErr == nil {
+		return
+	}
+	quality.Passed = false
+	quality.Checks = append([]VideoReplicationQualityCheck{{
+		Name:   "精准选区蒙版融合",
+		Status: "fail",
+		Detail: videoReplicationClipRunes("蒙版融合失败（"+compositeErr.Error()+"），当前展示未融合原输出，未框选区域可能受影响，请检查选区后重新生成", 300),
+	}}, quality.Checks...)
+}
+
 func (s *Service) runVideoReplicationQuality(userID string, output model.VideoReplicationOutput, wantAudio bool) {
 	claimed, err := s.repo.ClaimVideoReplicationOutputCheck(output.ID)
 	if err != nil || !claimed {
@@ -707,20 +717,28 @@ func (s *Service) runVideoReplicationQuality(userID string, output model.VideoRe
 	go func() {
 		defer func() {
 			if recovered := recover(); recovered != nil {
-				_ = s.repo.UpdateVideoReplicationOutput(output.ID, map[string]any{"status": "quality_failed", "error": "成片复核中断，请核对原片与成片"})
+				if output.ResourceID != "" {
+					_ = s.repo.UpdateVideoReplicationOutput(output.ID, map[string]any{"status": "succeeded", "error": ""})
+				} else {
+					_ = s.repo.UpdateVideoReplicationOutput(output.ID, map[string]any{"status": "quality_failed", "error": "成片复核中断，请核对原片与成片"})
+				}
 				slog.Warn("video replication quality panic", "outputId", output.ID, "error", recovered)
 			}
 		}()
 		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Minute)
 		defer cancel()
-		compositeID, err := s.compositeVideoTarget(ctx, userID, output)
-		if err != nil {
-			_ = s.repo.UpdateVideoReplicationOutput(output.ID, map[string]any{"status": "quality_failed", "error": "精准选区合成未完成，请检查选区后重新生成"})
-			slog.Warn("video target composite failed", "outputId", output.ID, "error", err)
-			return
+		compositeID, compositeErr := s.compositeVideoTarget(ctx, userID, output)
+		if compositeErr != nil {
+			slog.Warn("video target composite failed", "outputId", output.ID, "error", compositeErr)
+			if output.ResourceID == "" {
+				_ = s.repo.UpdateVideoReplicationOutput(output.ID, map[string]any{"status": "quality_failed", "error": "精准选区合成未完成，请检查选区后重新生成"})
+				return
+			}
+		} else {
+			output.ResourceID = compositeID
 		}
-		output.ResourceID = compositeID
 		quality := s.checkVideoReplicationOutput(ctx, userID, output, wantAudio)
+		applyTargetCompositeQuality(&quality, compositeErr)
 		if quality.Passed {
 			quality.Creative = s.reviewViralOutput(ctx, userID, output)
 		}

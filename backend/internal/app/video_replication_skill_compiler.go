@@ -14,6 +14,7 @@ func replicationSkillEdit(videoType string, p VideoReplicationParameters, shot V
 			parts = append(parts, v)
 		}
 	}
+	add(videoReplicationEditLeadCommand(videoType, p, shot, b, refs))
 	add(videoReplicationUserDirective(brief, b.Changes, "@视频1"))
 	add(videoReplicationReplacementCore(videoType, p, refs, true))
 	add(videoReplicationBannedRule(b.Banned, "@视频1"))

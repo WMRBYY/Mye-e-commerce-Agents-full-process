@@ -190,8 +190,8 @@ func TestVideoReplicationPreviewBeforeVision(t *testing.T) {
 		rows, err := svc.repo.VideoReplicationOutputs(project.UserID, project.ID)
 		must(err)
 		current := replicationOutputView(rows[0])
-		if current.Status == "quality_failed" {
-			if current.PreviewReady || current.ResourceID != "generated" || current.Quality == nil || current.Quality.Passed || f.calls.Load() != 1 {
+		if current.Status == "succeeded" {
+			if current.PreviewReady || current.ResourceID != "generated" || current.Quality == nil || !current.Quality.Passed || f.calls.Load() != 1 {
 				t.Fatal("review lost or duplicated", current)
 			}
 			break

@@ -67,6 +67,8 @@ import { useThemeStore } from "@/stores/use-theme-store";
 import { useGlobalAgentStore } from "@/stores/use-global-agent-store";
 import { useUserStore } from "@/stores/use-user-store";
 import { useAppearanceStore } from "@/stores/use-appearance-store";
+import { resolveFrontendReturnTarget, useWorkspaceModeStore } from "@/stores/use-workspace-mode-store";
+import { preloadWorkspaceRoute } from "@/lib/workspace-route-modules";
 import { getIsolatedAdminAntTheme } from "../theme/admin-ant-theme";
 import { AdminTooltip } from "../ui/controls";
 import { AdminGlobalSearch } from "./admin-global-search";
@@ -156,8 +158,8 @@ const adminNavigation: AdminNavigationGroup[] = [
         label: "电商 Agent",
         items: [
             { path: "/admin/ecommerce/workflows", keywords: "画布 工作流 模板 投稿 审核", label: "电商工作流", shortLabel: "流程", icon: <ListChecks className="size-4" /> },
+            { path: "/admin/ecommerce/douyin", keywords: "SandBase 抖音 采集 成本 榜单", label: "爆款视频采集", shortLabel: "榜单", icon: <Database className="size-4" /> },
             { path: "/admin/ecommerce/agent", keywords: "电商 Agent 模型 配置", label: "电商 Agent 配置", shortLabel: "配置", icon: <Bot className="size-4" /> },
-            { path: "/admin/ecommerce/douyin", label: "爆款视频采集", shortLabel: "榜单", icon: <Database className="size-4" /> },
             { path: "/admin/ecommerce/features", label: "功能开放", shortLabel: "功能", icon: <ToggleLeft className="size-4" /> },
             { path: "/admin/ecommerce/library", keywords: "电商 知识 技能 品类", label: "知识与技能", shortLabel: "知识", icon: <Database className="size-4" /> },
         ],
@@ -172,6 +174,19 @@ const adminNavigation: AdminNavigationGroup[] = [
             { path: "/admin/video-agent/video-models", label: "视频生成模型", shortLabel: "视频", icon: <Clapperboard className="size-4" /> },
             { path: "/admin/video-agent/knowledge", label: "模型知识库", shortLabel: "知识", icon: <Database className="size-4" /> },
             { path: "/admin/video-agent/tasks", label: "任务管理", shortLabel: "任务", icon: <ListChecks className="size-4" /> },
+        ],
+    },
+    {
+        key: "marketing-workbench",
+        label: "营销工作台",
+        items: [
+            {
+                path: "/admin/marketing-workbench",
+                keywords: "营销 工作台 多平台 发布 文案 适配 文本 API 封面 图片 大模型 抖音 小红书 视频号 TikTok YouTube",
+                label: "营销工作台配置",
+                shortLabel: "营销",
+                icon: <Megaphone className="size-4" />,
+            },
         ],
     },
     {
@@ -240,8 +255,20 @@ export function AdminShell() {
     );
 }
 
+function useFrontendReturnTarget() {
+    const mode = useWorkspaceModeStore((state) => state.mode);
+    const lastFrontendPath = useWorkspaceModeStore((state) => state.lastFrontendPath);
+    const lastFrontendMode = useWorkspaceModeStore((state) => state.lastFrontendMode);
+    const target = useMemo(() => resolveFrontendReturnTarget({ mode, lastFrontendPath, lastFrontendMode }), [mode, lastFrontendPath, lastFrontendMode]);
+    const label = target.mode === "ecommerce" ? "返回电商前台" : target.mode === "drama" ? "返回短剧前台" : "返回创作台";
+    const onReturn = () => useWorkspaceModeStore.getState().setMode(target.mode);
+    const onPreload = () => preloadWorkspaceRoute(target.path);
+    return { target, label, onReturn, onPreload };
+}
+
 function AdminShellLayout() {
     const { density } = useAdminDensity();
+    const { target: returnTarget, label: returnLabel, onReturn, onPreload } = useFrontendReturnTarget();
     const features = useUserStore((state) => state.features);
     const searchEntries = useMemo(() => visibleNavigationGroups(features).flatMap((group) => group.items.map((item) => ({ path: item.path, label: item.label, group: group.label, keywords: item.keywords }))), [features]);
     const appearance = useAppearanceStore((state) => state.appearance);
@@ -292,10 +319,18 @@ function AdminShellLayout() {
                         <AdminNavigation collapsed={collapsed} />
                         <div className={cn("admin-sidebar-footer shrink-0", collapsed && "is-collapsed")}>
                             <div className="admin-sidebar-footer-row">
-                                <AdminTooltip title={collapsed ? "返回创作台" : undefined} placement="right">
-                                    <NavLink to="/" aria-label={collapsed ? "返回创作台" : undefined} className={cn("admin-nav-link", collapsed && "is-collapsed")}>
+                                <AdminTooltip title={collapsed ? returnLabel : undefined} placement="right">
+                                    <NavLink
+                                        to={returnTarget.path}
+                                        onClick={onReturn}
+                                        onPointerEnter={onPreload}
+                                        onPointerDown={onPreload}
+                                        onFocus={onPreload}
+                                        aria-label={collapsed ? returnLabel : undefined}
+                                        className={cn("admin-nav-link", collapsed && "is-collapsed")}
+                                    >
                                         <Home className="size-4" strokeWidth={1.6} />
-                                        {collapsed ? <span className="admin-nav-short-label">返回</span> : <span>返回创作台</span>}
+                                        {collapsed ? <span className="admin-nav-short-label">返回</span> : <span>{returnLabel}</span>}
                                     </NavLink>
                                 </AdminTooltip>
                                 {!collapsed ? (
@@ -426,6 +461,7 @@ function AdminThemeButton() {
 
 function MobileAdminNavigation() {
     const features = useUserStore((state) => state.features);
+    const { target: returnTarget, label: returnLabel, onReturn, onPreload } = useFrontendReturnTarget();
     const location = useLocation();
     const visibleGroups = visibleNavigationGroups(features);
     // 与桌面侧栏同一规则按前缀匹配；当前页可能因功能关闭而不在菜单里但仍可直达。
@@ -462,8 +498,8 @@ function MobileAdminNavigation() {
                 <button type="button" className="admin-mobile-navigation-action admin-mobile-agent-entry" aria-label="打开 Agent 助手" title="打开 Agent 助手" onClick={() => useGlobalAgentStore.getState().openAgent()}>
                     <Bot className="size-4" />
                 </button>
-                <AdminTooltip title="返回创作台">
-                    <Link to="/" className="admin-mobile-navigation-action" aria-label="返回创作台">
+                <AdminTooltip title={returnLabel}>
+                    <Link to={returnTarget.path} onClick={onReturn} onPointerEnter={onPreload} onPointerDown={onPreload} onFocus={onPreload} className="admin-mobile-navigation-action" aria-label={returnLabel}>
                         <Home className="size-4" aria-hidden="true" />
                     </Link>
                 </AdminTooltip>
@@ -539,7 +575,11 @@ const AdminNavigationItems = memo(function AdminNavigationItems({ items, collaps
             <AdminTooltip key={item.path} delay={100} title={collapsed ? item.label : undefined} placement="right">
                 <NavLink to={item.path} end={item.path === "/admin"} aria-label={collapsed ? item.label : undefined} aria-current={active ? "page" : undefined} className={cn("admin-nav-link", collapsed && "is-collapsed", active && "is-active")}>
                     {item.icon}
-                    {collapsed ? <span className="admin-nav-short-label">{item.shortLabel}</span> : <span className="truncate">{item.label}</span>}
+                    {collapsed ? (
+                        <span className="admin-nav-short-label">{item.shortLabel}</span>
+                    ) : (
+                        <span className="flex-1 truncate">{item.label}</span>
+                    )}
                 </NavLink>
             </AdminTooltip>
         );

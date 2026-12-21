@@ -10,7 +10,7 @@ import (
 	"yingce/backend/internal/model"
 )
 
-const freeDetailWholePageMethod = `【整张长页，而非海报合集】所有品类都先设计一张连续纵向画布，images只是这张画布的交付切片，切片边界不是内容章节边界。visualStrategy说明整页背景流向、章节节奏及连续的视觉元素。按信息安排场景和图文模块，不要每段重复标题区、商品中心和底部收尾。照片可以作为完整圆角窗口嵌入连续底板，人物、商品、文字不在切线处被截断。每一屏的上下边缘约10%–14%必须做好无缝衔接处理：若是满幅实拍生活场景照（如人物通勤/居家大图），接近下边或上边时必须用柔和自然的光雾渐变无缝消融进整页共用底色（bottomJoin色值），或装入精致微圆角画框露出统一连续底色，严禁让人体、衣物、商品轮廓或实拍照片背景直愣愣顶到画面边缘被一刀切！跨章节的波浪、弧面、渐变或留白在段内自然展开，不强制每段同一装饰。bottomJoin描述上一段底边与下一段顶边共用的实际背景；段内可以换场景与色调，切线处不能重置背景。首段才开篇，末段才收束；不得把边缘安全区画成横向空白条。`
+const freeDetailWholePageMethod = `【花瓣旗舰纯白标题带+模块化长页，而非重复雾化散图】所有品类先按花瓣高赞商业详情页设计一张章节节奏鲜明的连续纵向画布，images只是交付切片，切片边界不是内容章节边界。用16%–20%高纯白(#FFFFFF)或洁净底色非对称双行标题带作为高级模块分隔（左双行深墨#221815+中灰#666666利益标，右(02)–(09)章节编号，严禁Lorem ipsum乱码），配统一12–16px纯白白缝(gutter)与16–20px微圆角维持全页秩序；段内主体必须大胆轮换版式原型（4格错落概览、高反差撞色概念隐喻舞台、1+2弧形箭头微距标注格、斜切双模式对照、●实心圆点人物生活近景、上1大下2小多场景拼贴、浅灰#F4F4F4洁净收束一览卡）！严禁全篇用同一种米白木桌/碎叶影雾气渐隐；照片装入边缘利落的满幅舞台或微圆角白缝画框，人物、商品、文字不在切线处被截断。`
 
 // Only include immediate neighbors (previous, current, next) so a 10–20 screen
 // detail page does not drown the image model in unrelated screens' descriptions.
@@ -38,6 +38,26 @@ func freeDetailWholePagePrompt(plan model.EcommercePlan, page model.EcommercePla
 		fmt.Fprintf(&out, "\n下一段（第%d段，仅预留自然过渡，不提前绘制）：%s", current+2, ecommerceTruncate(next.MainVisual, 80))
 	}
 	return out.String()
+}
+
+// freeDetailPageHasCleanHeaderBand returns true when a screen deliberately
+// begins with a clean #FFFFFF Huaban header band or finishes as a clean
+// #F4F4F4 quiet-close card, so the previous screen's dark bottom-edge color
+// must not bleed into or override the planned light surface.
+func freeDetailPageHasCleanHeaderBand(page *model.EcommercePlanTask) bool {
+	if page == nil {
+		return false
+	}
+	if page.FreeDetailShot != nil && page.FreeDetailShot.Layout == "quiet-close" {
+		return true
+	}
+	combined := page.Prompt + "\n" + page.Composition
+	for _, marker := range []string{"纯白标题带", "纯白双行标题带", "顶部18%纯白", "顶部16%", "非对称双行标题带", "#FFFFFF", "#ffffff"} {
+		if strings.Contains(combined, marker) {
+			return true
+		}
+	}
+	return false
 }
 
 // Reconstruct the window from durable receipts on every tick. Out-of-order
@@ -253,6 +273,6 @@ func sampleBottomEdgeContinuity(src image.Image) string {
 	} else if luma <= 75 {
 		tone = "深色低明度"
 	}
-	return fmt.Sprintf("上一段成片最下沿实测干净背景底色：左侧 #%02X%02X%02X、中部 #%02X%02X%02X、右侧 #%02X%02X%02X（%s）。当前图最上沿严格顺接上述干净底色与柔和光影，顶部留出自然舒展的过渡空间（不紧贴上沿硬截断商品或拉伸异物边缘），过渡在段内自然展开，禁止接线处出现硬横线、色条、像素拉丝或突然换底色。",
+	return fmt.Sprintf("上一段最下沿衔接带实测色：左侧 #%02X%02X%02X、中部 #%02X%02X%02X、右侧 #%02X%02X%02X（%s）。仅在顶部极窄衔接带(4%%–6%%)顺接该底色保持干净过渡，绝不锁死本屏内部主视觉背景与布光！进入本屏主体后必须按策划大胆呈现高反差商业棚拍舞台、纯净标题带、白缝圆角多格微距卡或全新生活场景，拉开屏间视觉节奏反差；禁止把整屏雾化成上一段的米黄/木桌底色或出现硬截断异物拉丝。",
 		lr, lg, lb, cr, cg, cb, rr, rg, rb, tone)
 }

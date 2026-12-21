@@ -15,7 +15,6 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"os"
 	"strings"
 	"time"
 
@@ -71,10 +70,7 @@ func uploadProtocolMedia(ctx context.Context, input canvasGenerationInput, adapt
 					}
 					uploadConfig := input.Config
 					if input.Config.InterfaceType == string(model.ChannelInterfaceEvoLinkSeedAudio) {
-						uploadConfig.BaseURL = strings.TrimSpace(os.Getenv("CANVAS_EVOLINK_UPLOAD_BASE_URL"))
-						if uploadConfig.BaseURL == "" {
-							return errors.New("使用该音频协议上传参考素材前，请配置 CANVAS_EVOLINK_UPLOAD_BASE_URL")
-						}
+						uploadConfig.BaseURL = "https://files-api.evolink.ai"
 					}
 					body, err := executeProtocolRequest(withProviderRequestKind(ctx, "upload"), uploadConfig, spec)
 					if err != nil {
@@ -149,7 +145,7 @@ func transferProtocolMedia(ctx context.Context, input canvasGenerationInput, upl
 func protocolUploadMIMEType(kind, declared, detected string) string {
 	clean := func(value string) string {
 		value = strings.ToLower(strings.TrimSpace(strings.Split(value, ";")[0]))
-		if !strings.Contains(value, "/") || value == "application/octet-stream" {
+		if !strings.Contains(value, "/") || isGenericOctetStreamMIME(value) {
 			return ""
 		}
 		return value

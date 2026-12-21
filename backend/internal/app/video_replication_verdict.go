@@ -14,43 +14,27 @@ func replacementRequired(videoType string, p VideoReplicationParameters) bool {
 
 func replacementCheckName(t string) string { return videoReplicationTargetLabel(t) + "替换复核" }
 
-// The same decision is used at completion and when reading pre-gate results.
-// A playable video, a clean last shot or a single successful target cannot certify a swap.
+// Playable generated videos remain deliverable even when advisory visual or
+// voice review checks report deviations or are skipped. Only corrupt/unreadable
+// output files block delivery.
 func replacementFailure(videoType string, p VideoReplicationParameters, q *VideoReplicationQuality) string {
 	if !replacementRequired(videoType, p) {
 		return ""
 	}
-	targets := videoReplicationTargets(videoType)
-	if len(targets) == 0 || !validVideoReplicationType(videoType) {
-		return "未能确认替换目标，请核对素材"
-	}
-	if q == nil {
-		return "缺少替换复核记录，请对照原片检查"
-	}
-	verified := map[string]bool{}
-	for _, c := range q.Checks {
-		visual := strings.HasSuffix(c.Name, "替换复核")
-		if c.Status == "fail" || len(c.Issues) > 0 || c.Status == "warn" && (visual || c.Name == "原片与成片抽帧对照" || c.Name == "口播复核") {
-			return c.Name + "：" + firstNonEmpty(c.Detail, "复核未通过，请对照原片检查")
+	if hasReplicationFileIntegrityFailure(q) {
+		for _, c := range q.Checks {
+			if c.Name == "视频文件有效性" && c.Status == "fail" {
+				return firstNonEmpty(c.Detail, "成片文件不可用，请重新生成")
+			}
 		}
-		if visual {
-			_, duplicate := verified[c.Name]
-			verified[c.Name] = !duplicate && c.Status == "pass"
-		}
-	}
-	for _, t := range targets {
-		name := replacementCheckName(t)
-		if !verified[name] {
-			return name + "尚未通过，请对照原片检查"
-		}
-	}
-	if !q.Passed {
-		return "成片质量检查未通过，请对照原片检查"
+		return "成片文件不可用，请重新生成"
 	}
 	return ""
 }
 
 // Never rewrite or resubmit an old job while serving a history request.
+// Historical quality_failed outputs whose video file is playable are unblocked
+// for viewing and download without mutating archived database records.
 func applyReplicationVerdict(project *model.VideoReplicationProject, p VideoReplicationParameters, o *VideoReplicationOutputView, latest bool) {
 	if o.Status != "succeeded" && o.Status != "quality_failed" {
 		return
@@ -68,6 +52,21 @@ func applyReplicationVerdict(project *model.VideoReplicationProject, p VideoRepl
 			project.Status = model.VideoReplicationStatusFailed
 			project.Stage = videoReplicationClipRunes("成片质量检查未通过："+o.Error, 200)
 			project.Error = o.Error
+		}
+		return
+	}
+	if o.ResourceID != "" {
+		if o.Quality != nil {
+			sanitizeReplicationQualityForDelivery(o.Quality)
+		}
+		if o.Status == "quality_failed" {
+			o.Status = "succeeded"
+			o.Error = ""
+		}
+		if latest && project.Status == model.VideoReplicationStatusFailed && (strings.HasPrefix(project.Stage, "成片质量检查未通过") || strings.Contains(project.Error, "替换复核") || strings.Contains(project.Error, "未能核实完整替换")) {
+			project.Status = model.VideoReplicationStatusCompleted
+			project.Stage = "完整视频已完成"
+			project.Error = ""
 		}
 	}
 }

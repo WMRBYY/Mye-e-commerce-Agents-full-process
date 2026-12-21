@@ -24,16 +24,16 @@ describe("video API response contracts", () => {
 
 describe("NezhaGate Seedance 2.5 30s", () => {
     test("uses its own async job routes and preserves ordered references", async () => {
-        const config = { ...defaultConfig, interfaceType: "nezhagate-seedance-25-30s", baseUrl: "https://nezhagate-com.relay.example.invalid/v1", model: "seedance-2.5-30s", videoModel: "seedance-2.5-30s", videoSeconds: "30", vquality: "720P", size: "9:16" };
+        const config = { ...defaultConfig, interfaceType: "nezhagate-seedance-25-30s", baseUrl: "https://nezhagate.com/v1", model: "seedance-2.5-30s", videoModel: "seedance-2.5-30s", videoSeconds: "30", vquality: "720P", size: "9:16" };
         expect(isSeedanceVideoConfig(config)).toBe(false);
         let createUrl = "";
         let createBody: Record<string, unknown> = {};
         let pollUrl = "";
         const deps = {
             transport: {
-                apiUrl: (path: string) => `https://nezhagate-com.relay.example.invalid/v1${path}`,
+                apiUrl: (path: string) => `https://nezhagate.com/v1${path}`,
                 post: async (url: string, body: Record<string, unknown>) => { createUrl = url; createBody = body; return { id: "img_42", status: "queued" }; },
-                get: async (url: string) => { pollUrl = url; return { id: "img_42", status: "succeeded", data: [{ url: "https://img.nezhagate-com.relay.example.invalid/i/result.mp4" }] }; },
+                get: async (url: string) => { pollUrl = url; return { id: "img_42", status: "succeeded", data: [{ url: "https://img.nezhagate.com/i/result.mp4" }] }; },
             },
             response: { ...videoResponseTools, videoResultFromUrl: async (url: string) => ({ url, mimeType: "video/mp4" }) },
         } as unknown as VideoProviderDeps;
@@ -41,16 +41,16 @@ describe("NezhaGate Seedance 2.5 30s", () => {
             { id: "first", name: "first.png", type: "image/png", url: "https://example.com/first.png" },
             { id: "second", name: "second.png", type: "image/png", url: "https://example.com/second.png" },
         ], [], []);
-        expect(createUrl).toBe("https://nezhagate-com.relay.example.invalid/v1/videos/generations");
+        expect(createUrl).toBe("https://nezhagate.com/v1/videos/generations");
         expect(createBody).toEqual({ model: "seedance-2.5-30s", prompt: "@Image1 moves", duration: 30, resolution: "720P", size: "9:16", images: ["https://example.com/first.png", "https://example.com/second.png"] });
         expect(task.provider).toBe("nezhagate-seedance-25-30s");
         const result = await pollNezhaSeedance30sTask(deps, task);
-        expect(pollUrl).toBe("https://nezhagate-com.relay.example.invalid/v1/videos/jobs/img_42");
-        expect(result).toEqual({ status: "completed", result: { url: "https://img.nezhagate-com.relay.example.invalid/i/result.mp4", mimeType: "video/mp4" } });
+        expect(pollUrl).toBe("https://nezhagate.com/v1/videos/jobs/img_42");
+        expect(result).toEqual({ status: "completed", result: { url: "https://img.nezhagate.com/i/result.mp4", mimeType: "video/mp4" } });
     });
 
     test("rejects prompt bytes beyond the upstream limit", async () => {
-        const config = { ...defaultConfig, interfaceType: "nezhagate-seedance-25-30s", baseUrl: "https://nezhagate-com.relay.example.invalid/v1", model: "seedance-2.5-30s", videoModel: "seedance-2.5-30s", videoSeconds: "30", vquality: "720P", size: "16:9" };
+        const config = { ...defaultConfig, interfaceType: "nezhagate-seedance-25-30s", baseUrl: "https://nezhagate.com/v1", model: "seedance-2.5-30s", videoModel: "seedance-2.5-30s", videoSeconds: "30", vquality: "720P", size: "16:9" };
         const deps = { transport: {}, response: videoResponseTools } as unknown as VideoProviderDeps;
         await expect(createNezhaSeedance30sTask(deps, config as never, config.model, "中".repeat(1667), [], [], [])).rejects.toThrow("5000 UTF-8 字节");
     });
@@ -58,11 +58,11 @@ describe("NezhaGate Seedance 2.5 30s", () => {
 
 describe("NezhaGate Seedance 2.5", () => {
     test("sends variable duration, resolution, and ordered multimodal references", async () => {
-        const config = { ...defaultConfig, interfaceType: "nezhagate-seedance-25", baseUrl: "https://nezhagate-com.relay.example.invalid/v1", model: "seedance-2.5", videoModel: "seedance-2.5", videoSeconds: "17", vquality: "1080P", size: "9:16" };
+        const config = { ...defaultConfig, interfaceType: "nezhagate-seedance-25", baseUrl: "https://nezhagate.com/v1", model: "seedance-2.5", videoModel: "seedance-2.5", videoSeconds: "17", vquality: "1080P", size: "9:16" };
         expect(isSeedanceVideoConfig(config)).toBe(false);
         let createBody: Record<string, unknown> = {};
         const deps = {
-            transport: { apiUrl: (path: string) => `https://nezhagate-com.relay.example.invalid/v1${path}`, post: async (_url: string, body: Record<string, unknown>) => { createBody = body; return { id: "img_25", status: "queued" }; } },
+            transport: { apiUrl: (path: string) => `https://nezhagate.com/v1${path}`, post: async (_url: string, body: Record<string, unknown>) => { createBody = body; return { id: "img_25", status: "queued" }; } },
             response: videoResponseTools,
         } as unknown as VideoProviderDeps;
         const task = await createNezhaSeedance25Task(deps, config as never, config.model, "@Image1 and @Video1 with @Audio1", [{ id: "image", name: "image.png", type: "image/png", url: "https://example.com/image.png" }], [{ id: "video", name: "video.mp4", type: "video/mp4", url: "https://example.com/motion.mp4", durationMs: 15000 }], [{ id: "audio", name: "audio.mp3", type: "audio/mpeg", url: "https://example.com/voice.mp3", durationMs: 30000 }]);
@@ -71,7 +71,7 @@ describe("NezhaGate Seedance 2.5", () => {
     });
 
     test("rejects pure audio and excessive combined reference duration", async () => {
-        const config = { ...defaultConfig, interfaceType: "nezhagate-seedance-25", baseUrl: "https://nezhagate-com.relay.example.invalid/v1", model: "seedance-2.5", videoModel: "seedance-2.5", videoSeconds: "4", vquality: "720P", size: "16:9" };
+        const config = { ...defaultConfig, interfaceType: "nezhagate-seedance-25", baseUrl: "https://nezhagate.com/v1", model: "seedance-2.5", videoModel: "seedance-2.5", videoSeconds: "4", vquality: "720P", size: "16:9" };
         const deps = { transport: {}, response: videoResponseTools } as unknown as VideoProviderDeps;
         const audio = { id: "audio", name: "audio.mp3", type: "audio/mpeg", url: "https://example.com/audio.mp3" };
         await expect(createNezhaSeedance25Task(deps, config as never, config.model, "city", [], [], [audio])).rejects.toThrow("参考音频必须同时");

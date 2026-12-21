@@ -137,8 +137,7 @@ func TestPearAPIImageRoutesAndRatios(t *testing.T) {
 }
 
 func TestGatewayImageAdapterSelection(t *testing.T) {
-	t.Setenv("CANVAS_NEZHAGATE_HOSTS", "nezhagate-com.relay.example.invalid")
-	nezha := canvasGenerationInput{Mode: "image", Config: providerConfig{BaseURL: "https://nezhagate-com.relay.example.invalid/v1", InterfaceType: string(model.ChannelInterfaceOpenAIImage), Model: "gpt-image-2"}}
+	nezha := canvasGenerationInput{Mode: "image", Config: providerConfig{BaseURL: "https://nezhagate.com/v1", InterfaceType: string(model.ChannelInterfaceOpenAIImage), Model: "gpt-image-2"}}
 	for _, modelID := range []string{"gpt-image-2", "gpt-image-2.5-flare", "gpt-image-2.5-sunburst", "nano-banana-2", "nano-banana-pro", "nano-banana-2.1", "grok-imagine-image", "grok-imagine-image-quality"} {
 		nezha.Config.Model = modelID
 		if !isNezhaGateImage(nezha) {
@@ -150,7 +149,7 @@ func TestGatewayImageAdapterSelection(t *testing.T) {
 	if isNezhaGateImage(nezha) {
 		t.Fatal("NezhaGate adapter selected for another host")
 	}
-	pear := canvasGenerationInput{Mode: "image", Config: providerConfig{BaseURL: "https://api.pearapi-ai.relay.example.invalid", InterfaceType: string(model.ChannelInterfaceGeminiImage), Model: "nano-banana-pro-1k"}}
+	pear := canvasGenerationInput{Mode: "image", Config: providerConfig{BaseURL: "https://api.pearapi.ai", InterfaceType: string(model.ChannelInterfaceGeminiImage), Model: "nano-banana-pro-1k"}}
 	if !isPearAPIImage(pear) {
 		t.Fatal("PearAPI image adapter not selected")
 	}

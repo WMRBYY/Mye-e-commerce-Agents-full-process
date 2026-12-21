@@ -171,7 +171,7 @@ func TestViralDirectPlanningUsesSelectedFormatAndStreamsPublicOutput(t *testing.
 			return
 		}
 		body := system + prompt
-		for _, text := range []string{"反转剧情", "误读的行动", "AI 智能匹配", "参考视频拆解", "冷调自然光", "开头快切，末尾停留", "低机位缓慢推进", "剪辑节奏落实到镜头时长与 transition", "新片对应的时间段和拍法"} {
+		for _, text := range []string{"反转剧情", "误读的行动", "AI 智能匹配", "参考视频拆解", "冷调自然光", "开头快切，末尾停留", "低机位缓慢推进", "剪辑节奏落实到镜头时长与 transition", "新片对应时间段和拍法"} {
 			if !strings.Contains(string(body), text) {
 				t.Errorf("planning request missing %q", text)
 			}

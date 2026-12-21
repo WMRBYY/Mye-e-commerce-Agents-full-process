@@ -71,14 +71,10 @@ func validWeChatConfig(config weChatConfig) bool {
 	if err != nil {
 		return false
 	}
-	publicURL, err := url.Parse(strings.TrimSpace(os.Getenv("CANVAS_PUBLIC_BASE_URL")))
-	if err != nil || publicURL.Scheme != "https" || publicURL.Hostname() == "" {
-		return false
-	}
 	pathAllowed := redirect.Path == weChatCallbackPath ||
 		(redirect.Path == weChatAcceptanceCallbackPath && strings.EqualFold(os.Getenv("CANVAS_WECHAT_WEBSITE_ACCEPTANCE_ENABLED"), "true"))
 	return config.AppID != "" && config.AppSecret != "" && redirect.Scheme == "https" &&
-		strings.EqualFold(redirect.Host, publicURL.Host) && redirect.User == nil && pathAllowed &&
+		redirect.Hostname() == "meiyeai.cn" && redirect.Port() == "" && redirect.User == nil && pathAllowed &&
 		redirect.RawQuery == "" && redirect.Fragment == ""
 }
 

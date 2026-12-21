@@ -1,53 +1,94 @@
 .banner-announcement {
     --banner-signal: var(--palette-banner-notice-signal);
-    --banner-action-space: 40px;
+    --banner-glow-a: #7c8bff;
+    --banner-glow-b: #a8b4ff;
+    --banner-action-space: 44px;
+
+    /* 公告（notice）— 典雅人文衬线（思源宋体 Longying Serif） */
+    --banner-title-font: "Longying Serif", "Source Han Serif SC", "Noto Serif SC", "Songti SC", Georgia, serif;
+    --banner-title-weight: 600;
+    --banner-title-tracking: 0.045em;
+    --banner-title-synthesis: weight;
+
     container-type: inline-size;
     position: relative;
     overflow: hidden;
     isolation: isolate;
-    color: white;
+    color: #ffffff;
     background-image:
-        linear-gradient(106deg, color-mix(in srgb, black 26%, transparent), color-mix(in srgb, black 13%, transparent) 50%, color-mix(in srgb, black 17%, transparent)),
-        linear-gradient(107deg, transparent 56%, color-mix(in srgb, var(--banner-signal) 8%, transparent));
-    box-shadow: inset 0 -1px color-mix(in srgb, white 15%, transparent);
+        radial-gradient(62% 160% at 50% 50%, color-mix(in srgb, black 22%, transparent), transparent 76%),
+        linear-gradient(108deg, color-mix(in srgb, black 30%, transparent), color-mix(in srgb, black 14%, transparent) 48%, color-mix(in srgb, black 26%, transparent)),
+        linear-gradient(180deg, color-mix(in srgb, white 10%, transparent) 0%, transparent 38%, color-mix(in srgb, black 18%, transparent) 100%);
+    box-shadow:
+        inset 0 1px 0 color-mix(in srgb, white 16%, transparent),
+        inset 0 -1px 0 color-mix(in srgb, white 18%, transparent),
+        0 6px 24px -18px color-mix(in srgb, black 68%, transparent);
 }
 
 .banner-announcement[data-banner-rotation] {
-    --banner-action-space: 120px;
+    --banner-action-space: 124px;
 }
 
+/* 活动（activity）— 温润文艺楷体（霞鹜文楷 Yunhe Display） */
 .banner-announcement[data-banner-type="activity"] {
     --banner-signal: var(--palette-banner-activity-signal);
+    --banner-glow-a: #ff7ab6;
+    --banner-glow-b: #ffd98a;
+    --banner-title-font: "Yunhe Display", "LXGW WenKai", "Kaiti SC", "STKaiti", "PingFang SC", cursive, sans-serif;
+    --banner-title-weight: 600;
+    --banner-title-tracking: 0.055em;
+    --banner-title-synthesis: weight;
 }
+
+/* 更新（update）— 未来科技等宽几何（JetBrains Mono + HarmonyOS Sans） */
 .banner-announcement[data-banner-type="update"] {
     --banner-signal: var(--palette-banner-update-signal);
+    --banner-glow-a: #3df0c8;
+    --banner-glow-b: #82ffe5;
+    --banner-title-font: "JetBrains Mono Variable", "JetBrains Mono", "HarmonyOS Sans SC", "MiSans", "PingFang SC", "Noto Sans SC", monospace, sans-serif;
+    --banner-title-weight: 500;
+    --banner-title-tracking: 0.04em;
+    --banner-title-synthesis: none;
 }
+
+/* 警告（warning）— 锐利工业警示黑体（Inter + 思源黑体） */
 .banner-announcement[data-banner-type="warning"] {
     --banner-signal: var(--palette-banner-warning-signal);
+    --banner-glow-a: #ffb347;
+    --banner-glow-b: #ffe19d;
+    --banner-title-font: "Inter Variable", "Inter", "Source Han Sans SC", "Heiti SC", "Microsoft YaHei", sans-serif;
+    --banner-title-weight: 700;
+    --banner-title-tracking: 0.015em;
+    --banner-title-synthesis: weight;
 }
 
 .banner-announcement-inner {
     position: relative;
+    z-index: 2;
     display: grid;
     grid-template-columns: minmax(var(--banner-action-space), 1fr) minmax(0, max-content) minmax(var(--banner-action-space), 1fr);
     align-items: center;
     gap: 8px;
-    min-height: 56px;
+    min-height: 54px;
     padding: 4px 12px;
 }
 
 .banner-announcement-main {
     grid-column: 2;
+    position: relative;
+    z-index: 2;
     display: flex;
     min-width: 0;
     align-items: center;
     color: inherit;
     text-decoration: none;
-    border-radius: 6px;
+    border-radius: 999px;
 }
 
 .banner-announcement-actions {
     grid-column: 3;
+    position: relative;
+    z-index: 2;
     display: flex;
     align-items: center;
     justify-content: flex-end;
@@ -59,37 +100,54 @@
     width: 100%;
     min-width: 0;
     align-items: center;
-    gap: 14px;
+    gap: 13px;
 }
 
+/* LibTV 式磨砂玻璃类别胶囊徽章 */
 .banner-announcement-category {
+    position: relative;
     display: inline-flex;
     align-items: center;
     flex: none;
-    gap: 9px;
-    padding-inline-end: 14px;
-    border-inline-end: 1px solid color-mix(in srgb, white 24%, transparent);
+    gap: 7px;
+    height: 30px;
+    padding: 0 11px 0 4px;
+    border: 1px solid color-mix(in srgb, var(--banner-signal) 34%, color-mix(in srgb, white 18%, transparent));
+    border-radius: 999px;
+    background: linear-gradient(135deg, color-mix(in srgb, white 18%, transparent), color-mix(in srgb, black 16%, transparent));
+    box-shadow:
+        inset 0 1px 0 color-mix(in srgb, white 28%, transparent),
+        0 2px 12px -4px color-mix(in srgb, var(--banner-glow-a) 50%, transparent);
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+    font-family: "Inter Variable", "Inter", "PingFang SC", "HarmonyOS Sans SC", "Microsoft YaHei", sans-serif;
     font-size: var(--fs-label);
     font-weight: 600;
+    letter-spacing: 0.06em;
     white-space: nowrap;
 }
 
 .banner-announcement-icon {
+    position: relative;
     display: grid;
     flex: none;
-    width: 32px;
-    height: 32px;
+    width: 22px;
+    height: 22px;
     place-items: center;
-    overflow: hidden;
-    border: 1px solid color-mix(in srgb, var(--banner-signal) 28%, transparent);
-    border-radius: 8px;
-    background: color-mix(in srgb, var(--banner-signal) 12%, transparent);
+    border-radius: 999px;
+    background: radial-gradient(circle at 35% 30%, color-mix(in srgb, var(--banner-signal) 34%, transparent), color-mix(in srgb, var(--banner-glow-a) 18%, transparent));
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--banner-signal) 32%, transparent);
     color: var(--banner-signal);
 }
 
 .banner-announcement-icon svg {
-    width: 17px;
-    height: 17px;
+    width: 13px;
+    height: 13px;
+}
+
+.banner-announcement-label {
+    line-height: 1;
+    color: color-mix(in srgb, white 96%, var(--banner-signal));
 }
 
 .banner-announcement-title {
@@ -99,8 +157,18 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    font-weight: 600;
-    line-height: 1.4;
+    font-family: var(--banner-title-font);
+    font-weight: var(--banner-title-weight);
+    letter-spacing: var(--banner-title-tracking);
+    font-synthesis: var(--banner-title-synthesis);
+    line-height: 1.42;
+    text-shadow: 0 1px 12px color-mix(in srgb, black 34%, transparent);
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+}
+
+[data-banner-type="update"] .banner-announcement-title {
+    font-variant-numeric: tabular-nums;
 }
 
 .banner-announcement-details,
@@ -110,118 +178,83 @@
     align-items: center;
     justify-content: center;
     gap: 4px;
-    min-height: 32px;
-    padding-inline: 8px;
-    border-radius: 6px;
+    min-height: 30px;
+    padding-inline: 10px;
+    border-radius: 999px;
     color: inherit;
+    font-family: "Inter Variable", "Inter", "PingFang SC", "HarmonyOS Sans SC", "Microsoft YaHei", sans-serif;
     font-size: var(--fs-label);
     font-weight: 600;
     white-space: nowrap;
+    transition:
+        background-color 200ms cubic-bezier(0.22, 1, 0.36, 1),
+        border-color 200ms cubic-bezier(0.22, 1, 0.36, 1),
+        box-shadow 200ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .banner-announcement-details {
     min-height: 26px;
-    background: color-mix(in srgb, white 13%, transparent);
+    padding-inline: 11px 9px;
+    border: 1px solid color-mix(in srgb, white 26%, transparent);
+    background: linear-gradient(135deg, color-mix(in srgb, white 20%, transparent), color-mix(in srgb, white 10%, transparent));
+    box-shadow: inset 0 1px 0 color-mix(in srgb, white 26%, transparent);
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
+}
+
+.banner-announcement-details svg {
+    width: 13px;
+    height: 13px;
+    transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .banner-announcement-control {
-    min-width: 36px;
-    min-height: 36px;
+    min-width: 32px;
+    min-height: 32px;
+    padding-inline: 7px;
     font-variant-numeric: tabular-nums;
 }
 
-.banner-announcement-control svg,
-.banner-announcement-details svg {
+.banner-announcement-control svg {
     width: 14px;
     height: 14px;
 }
 
-a.banner-announcement-main:hover .banner-announcement-details,
+a.banner-announcement-main:hover .banner-announcement-details {
+    border-color: color-mix(in srgb, var(--banner-signal) 52%, color-mix(in srgb, white 25%, transparent));
+    background: linear-gradient(135deg, color-mix(in srgb, white 28%, transparent), color-mix(in srgb, white 16%, transparent));
+    box-shadow:
+        inset 0 1px 0 color-mix(in srgb, white 34%, transparent),
+        0 2px 12px -4px color-mix(in srgb, var(--banner-glow-a) 55%, transparent);
+}
+
+a.banner-announcement-main:hover .banner-announcement-details svg {
+    transform: translate3d(2px, -1px, 0);
+}
+
 button.banner-announcement-control:hover {
-    background: color-mix(in srgb, white 23%, transparent);
+    background: color-mix(in srgb, white 18%, transparent);
 }
 
 .banner-announcement :is(a, button):focus-visible {
     outline: 2px solid var(--banner-signal);
-    outline-offset: 1px;
+    outline-offset: 2px;
 }
 
 @media (prefers-reduced-motion: no-preference) {
     .banner-announcement-content {
-        animation: banner-notice-enter 550ms cubic-bezier(0.2, 0.7, 0.25, 1) both;
-    }
-    .banner-announcement-icon svg {
-        animation: banner-notice-signal 640ms cubic-bezier(0.2, 0.7, 0.25, 1) both;
-    }
-    [data-banner-type="activity"] .banner-announcement-icon svg {
-        animation-name: banner-activity-signal;
-    }
-    [data-banner-type="update"] .banner-announcement-icon svg {
-        animation-name: banner-update-signal;
-    }
-    [data-banner-type="warning"] .banner-announcement-icon svg {
-        animation-name: banner-warning-signal;
+        animation: banner-content-enter 560ms cubic-bezier(0.22, 1, 0.36, 1) both;
     }
 }
 
-@keyframes banner-notice-enter {
-    from {
-        opacity: 0.62;
-        transform: translateY(7px);
-    }
-    to {
-        opacity: 1;
-        transform: translateY(0);
-    }
-}
-
-@keyframes banner-notice-signal {
-    from {
-        transform: rotate(-18deg) scale(0.86);
-    }
-    55% {
-        transform: rotate(6deg) scale(1.12);
-    }
-    to {
-        transform: rotate(0) scale(1);
-    }
-}
-
-@keyframes banner-activity-signal {
-    from {
-        transform: scale(0.65);
-    }
-    58% {
-        transform: scale(1.24);
-    }
-    to {
-        transform: scale(1);
-    }
-}
-
-@keyframes banner-update-signal {
+@keyframes banner-content-enter {
     from {
         opacity: 0;
-        transform: translate(-6px, 6px);
+        transform: translate3d(0, 6px, 0);
     }
-    63% {
+    to {
         opacity: 1;
-        transform: translate(2px, -2px);
-    }
-    to {
-        transform: translate(0);
-    }
-}
-
-@keyframes banner-warning-signal {
-    from {
-        transform: scale(0.86);
-    }
-    48% {
-        transform: scale(1.17);
-    }
-    to {
-        transform: scale(1);
+        transform: translate3d(0, 0, 0);
     }
 }
 
@@ -238,51 +271,49 @@ button.banner-announcement-control:hover {
 @container (max-width: 560px) {
     .banner-announcement-inner {
         grid-template-columns: minmax(0, 1fr) auto;
-        gap: 3px;
-        min-height: 54px;
-        padding-inline: 6px;
+        gap: 6px;
+        min-height: 50px;
+        padding-inline: 8px;
     }
     .banner-announcement-main {
         grid-column: 1;
     }
     .banner-announcement-actions {
         grid-column: 2;
-        gap: 0;
+        gap: 2px;
     }
     .banner-announcement-content {
-        gap: 6px;
+        gap: 8px;
     }
     .banner-announcement-category {
-        flex-direction: column;
-        gap: 1px;
-        padding-inline: 3px 6px;
-        font-size: var(--fs-micro);
+        height: 26px;
+        gap: 4px;
+        padding: 0 7px 0 3px;
     }
     .banner-announcement-icon {
-        width: 21px;
-        height: 21px;
-        border-radius: 5px;
+        width: 20px;
+        height: 20px;
     }
     .banner-announcement-icon svg {
-        width: 12px;
-        height: 12px;
+        width: 11px;
+        height: 11px;
     }
     .banner-announcement-title {
-        font-size: 15px;
-    }
-    .banner-announcement[data-banner-rotation] .banner-announcement-title {
         font-size: 14px;
     }
+    .banner-announcement[data-banner-rotation] .banner-announcement-title {
+        font-size: 13px;
+    }
     .banner-announcement-control {
-        min-width: 32px;
-        min-height: 40px;
-        padding-inline: 5px;
+        min-width: 28px;
+        min-height: 32px;
+        padding-inline: 4px;
     }
     .banner-announcement-control span,
     .banner-announcement-details span {
         display: none;
     }
     .banner-announcement-details {
-        padding-inline: 5px;
+        padding-inline: 6px;
     }
 }

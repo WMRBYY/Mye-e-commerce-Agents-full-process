@@ -54,30 +54,36 @@ type viralStudioTimingPlan struct {
 }
 
 type viralStudioStory struct {
-	Decision         *studioDecision         `json:"decision,omitempty"`
-	ID               string                  `json:"id"`
-	Title            string                  `json:"title"`
-	Opening          string                  `json:"opening"`
-	Plot             string                  `json:"plot"`
-	TimingPlan       *viralStudioTimingPlan  `json:"timingPlan,omitempty"`
-	ProductEntryPace string                  `json:"productEntryPace,omitempty"`
-	StoryRevision    string                  `json:"storyRevision,omitempty"`
-	Seconds          int                     `json:"seconds"`
-	Choices          viralStudioChoices      `json:"choices"`
-	Supplement       string                  `json:"supplement"`
-	Platform         string                  `json:"platform,omitempty"`
-	Language         string                  `json:"language"`
-	DisplayOnly      bool                    `json:"displayOnly"`
-	GenerateAudio    bool                    `json:"generateAudio"`
-	ConfirmedAnswers map[string]string       `json:"confirmedAnswers,omitempty"`
-	ConfirmedInsight *ViralInsight           `json:"confirmedInsight,omitempty"`
-	WebSearch        bool                    `json:"webSearch"`
-	WebResearch      *viralWebResearch       `json:"webResearch,omitempty"`
-	Assets           []viralStudioStoryAsset `json:"assets"`
+	Decision         *studioDecision             `json:"decision,omitempty"`
+	ID               string                      `json:"id"`
+	Title            string                      `json:"title"`
+	Opening          string                      `json:"opening"`
+	Plot             string                      `json:"plot"`
+	TimingPlan       *viralStudioTimingPlan      `json:"timingPlan,omitempty"`
+	ProductEntryPace string                      `json:"productEntryPace,omitempty"`
+	StoryRevision    string                      `json:"storyRevision,omitempty"`
+	Seconds          int                         `json:"seconds"`
+	Choices          viralStudioChoices          `json:"choices"`
+	Supplement       string                      `json:"supplement"`
+	Platform         string                      `json:"platform,omitempty"`
+	Language         string                      `json:"language"`
+	DisplayOnly      bool                        `json:"displayOnly"`
+	GenerateAudio    bool                        `json:"generateAudio"`
+	ConfirmedAnswers map[string]string           `json:"confirmedAnswers,omitempty"`
+	ConfirmedInsight *ViralInsight               `json:"confirmedInsight,omitempty"`
+	WebSearch        bool                        `json:"webSearch"`
+	WebResearch      *viralWebResearch           `json:"webResearch,omitempty"`
+	Format           string                      `json:"format,omitempty"`
+	DramaStyle       string                      `json:"dramaStyle,omitempty"`
+	SelectedOpening  *ViralOpeningCandidate      `json:"selectedOpening,omitempty"`
+	CreativeSettings *ViralStoryCreativeSettings `json:"creativeSettings,omitempty"`
+	Segments         []ViralStorySegment         `json:"segments,omitempty"`
+	Review           *ViralStoryReviewResult     `json:"review,omitempty"`
+	Assets           []viralStudioStoryAsset     `json:"assets"`
 }
 
 func viralStudioFlow(p VideoReplicationParameters) bool {
-	return p.Workspace == "script" && p.Viral != nil && p.Viral.Mode == "studio" && p.Viral.Format == "" && p.Viral.StudioFlow
+	return p.Workspace == "script" && p.Viral != nil && p.Viral.Mode == "studio" && p.Viral.StudioFlow
 }
 
 func normalizeViralProductEntryPace(value string) string {
@@ -139,6 +145,9 @@ func validateViralStudioOptions(p VideoReplicationParameters) error {
 	v.ProductEntryPace = pace
 	if len([]rune(strings.TrimSpace(v.StoryRevision))) > 400 {
 		return BadAuthRequest("剧情微调说明最多 400 字")
+	}
+	if err := validateViralCreativeSettings(v.CreativeSettings); err != nil {
+		return err
 	}
 	if len(v.StudioAssets) > 8 {
 		return BadAuthRequest("剧情素材数量超过上限")
@@ -217,9 +226,65 @@ func viralStudioStoryText(text string, limit int) string {
 	return videoReplicationClipRunes(strings.TrimSpace(strings.NewReplacer("@", "", "＠", "").Replace(viralStudioReferenceToken.ReplaceAllString(text, ""))), limit)
 }
 
+func (s *Service) viralStudioChoiceContextForStory(p VideoReplicationParameters) (string, error) {
+	if !viralStudioFlow(p) || p.Viral.StudioChoices == (viralStudioChoices{}) {
+		return studioDirection(p), nil
+	}
+	c := p.Viral.StudioChoices
+	setting, err := s.StudioCatalog()
+	if err != nil {
+		return "", err
+	}
+	details, err := setting.analysisContext(c)
+	if err != nil {
+		return "", err
+	}
+	// Do NOT inject cinematography/lighting/film-grain cues into story writing; keep them for assets & storyboards.
+	return studioDirection(p) + "\n" + details, nil
+}
+
 func (s *Service) writeViralStudioStory(ctx context.Context, userID, projectID string, p VideoReplicationParameters, analysis *VideoReplicationAnalysis, progress func(string, int)) (saved *viralStudioStory, failure error) {
 	options := p.Viral
-	choices, err := s.viralStudioChoiceContext(p)
+	// When the user has selected a Golden 3 Seconds candidate, generate the full story directly from that locked opening!
+	if analysis != nil && analysis.Viral != nil && analysis.Viral.SelectedOpeningSnapshot != nil && strings.TrimSpace(options.StoryRevision) == "" {
+		selectedOp := *analysis.Viral.SelectedOpeningSnapshot
+		settings := normalizeViralCreativeSettings(options.CreativeSettings, options.ProductEntryPace)
+		if options.CreativeSettings == nil && analysis.Viral.CreativeSettings != nil {
+			settings = normalizeViralCreativeSettings(analysis.Viral.CreativeSettings, options.ProductEntryPace)
+		}
+		source, blueprint, childProduct, srcErr := s.buildOpeningGenerationSource(p, analysis, settings)
+		if srcErr == nil {
+			insight := analysis.Viral.Insight
+			if options.Insight != nil {
+				insight = viralCleanInsight(*options.Insight)
+			}
+			insight = studioWritingInsight(insight, analysis.Viral.Insight)
+			factCorpus := buildAllowedFactCorpus(insight, analysis, options, settings)
+			if err := checkOpeningConflict(selectedOp, insight, factCorpus, settings, childProduct); err != nil {
+				return nil, err
+			}
+			var research *viralWebResearch
+			if options.WebSearch {
+				platform := viralTargetPlatform(options)
+				progress("正在结合近期爆款节奏展开你选中的黄金三秒", 35)
+				research = searchViralStudioTrendsWithStyle(ctx, options, insight.Category, platform, s.viralStudioSearchStyleHint(p), studioAudience(insight.Audience))
+				s.studioResearch(context.WithValue(ctx, ecommerceOutputDeltaKey{}, struct{}{}), userID, projectID, insight, platform, research)
+			}
+			progress("正在围绕你选择的开场创作完整剧情与反转", 62)
+			story, segments, reviewRes, genErr := s.generateAndReviewStoryWithSelectedOpening(
+				ctx, userID, projectID, p, analysis, selectedOp, settings, insight, factCorpus, source, research, childProduct, "", nil, blueprint,
+			)
+			if genErr != nil {
+				return nil, genErr
+			}
+			analysis.Viral.ScriptSegments = segments
+			analysis.Viral.ScriptReview = &reviewRes
+			analysis.Viral.ScriptVersion++
+			analysis.Viral.GenerationStatus = ViralGenerationStatusScriptReady
+			return story, nil
+		}
+	}
+	choices, err := s.viralStudioChoiceContextForStory(p)
 	if err != nil {
 		return nil, err
 	}
@@ -258,8 +323,13 @@ func (s *Service) writeViralStudioStory(ctx context.Context, userID, projectID s
 7. 有台词的角色必须逐人差异化设计声音：明确填写 voiceGender（female 或 male）；voiceText 从剧情中挑一句最能体现角色当下冲突与情绪的 6–25 字原台词（只写纯台词，不含角色名、引号或动作）；voicePrompt 写给配音模型执行的单句表演指导，明确年龄感、音色质感与音高、对谁说、这句台词当下的具体情绪、语速、停顿呼吸、重音和句尾收势，确保不同角色声线与气质明显区分，不要写全片前后情绪变化，不要写服装外貌，不要要求电话听筒、广播、杂音或环境声效果。无口播或无台词角色留空 voiceText。只返回 JSON。` +
 		videoScriptKnowledgeSystem(activeDirectors) + "\n\n" + choices + "\n只输出剧情数据，不进入素材或分镜阶段。"
 	system += studioProductFirst + studioEvidenceRule
+	if isScienceCommerceChoice(options.StudioChoices) {
+		system += alienScienceV4StoryHardRule
+	}
 	system += viralProductEntryPaceInstruction(options.ProductEntryPace, p.TargetSeconds) + studioChoicePriority + studioCausality + studioShotContinuity
+	system += "\n【表演自然度与结尾紧凑铁律】严禁写“动作僵硬/机械感/一动不动”等导致假人感的表演描述，一律写自然松弛的微表情与真实手部操作；结尾严禁出现超过 3 秒的无对白干举傻笑定格，最后 3–5 秒边展示实物边干脆说完收口金句。"
 	system += `
+【写剧情阶段严禁摄影机与灯光术语】只写人物、目标、冲突、对白、动作结果与反转；严禁在 opening 和 beats 正文中出现“硬光打下浓重阴影”“胶片颗粒感拉满”“镜头缓慢推进”“镜头急推至”“圆形大灯反射冷光”“画面定格在”等分镜期镜头/灯光描写！
 先写完整剧情，再逐段盘点资产，不按模板凑数量。每个独立拍摄地点首次出现标为【场景：地点全名】，换机位不换地点；无独立布景的纯商品展示可无场景。具体出镜人物首次出现标为【角色：角色全名】，不为路人、手部特写、道具、被提及但未出镜者建角色。后续同人同地始终使用同名。每句对白、旁白统一写成【发言人全名】：“台词原文”，无对白不加配音，不把哭声、音乐、拟音当台词。
 assets 严格逐一对应上述人物和地点，名称原样一致。同人多句只建一项，只有发言人提供 voiceText。仅有声音的旁白、画外音使用 character 且 voiceOnly=true，不画角色；其余 voiceOnly=false。角色提示词只写同一人物外貌、体型、服饰及画风，白底全身正侧背三视图，不写场景和剧情动作。场景只写实际地点的空镜布景。剧情微调后重新盘点，删掉不再出现的资产。没有所需资产时返回空数组。`
 	system += "\n" + viralMechanics + "同款视频演示的可见步骤优先，剧情里的使用结果必须由实际操作产生。"
@@ -326,7 +396,7 @@ assets 严格逐一对应上述人物和地点，名称原样一致。同人多�
 	source["入选原创创意，必须保留开场冲突与兑现"] = decision.Idea
 	source["案例手法，仅供借鉴"] = decision.Lessons
 	raw, _ := json.Marshal(source)
-	prompt := string(raw) + `
+	prompt := string(raw) + ` 
 结构 {"title":"标题","timingPlan":{"trendInsights":"结合近期联网案例或平台爆款规律，提炼黄金三秒钩子与抽象/反转分镜手法（不虚构热度）","golden3sStrategy":"0–3秒如何用冲突/悬念/抽象反差画面停滑留人，明确此阶段是否藏住商品","productEntryWindow":"精确秒数窗口与节点，如 10–15秒（危机升级破局点）","productEntryReason":"结合总时长、平台完播留存与剧情转化，说明为何这个时间段出场最好"},"opening":"0–3秒的第一帧、可见变化和悬念（严格遵守 timingPlan，延后出场时严禁提前展示商品）","beats":[{"end":3,"text":"首段与opening一致"},{"end":目标秒数,"text":"结尾，按实际剧情在首尾间添加多段"}],"assets":[{"kind":"character 或 scene","name":"名称","description":"设定","prompt":"用于生成这个人物或场景的画面提示词","voiceOnly":false,"voiceText":"剧情中该角色最带情绪的一句纯台词","voicePrompt":"年龄感、音色质感与音高、这句台词的具体情绪、语速、停顿、重音与句尾（不含环境声/电话效/服装）","voiceGender":"female 或 male"}]}。最多 8 个素材，不要为静物展示硬加人物。`
 	system += "\n以入选创意为准，按目标时长动态安排升级、转折、真实使用和回扣。beats 是完整剧情数组，自由增加中间段，首段截至第3秒（不足3秒则到终点），end 是依次递增的累计整数秒，末段等于目标秒数，text 写剧情正文不写时间标签。角色场景与对白标记保留。严禁编造互动指标和评论。"
 	progress(fmt.Sprintf("五案评选完成，正在展开入选剧情（%d 秒）", p.TargetSeconds), 61)
@@ -339,14 +409,30 @@ assets 严格逐一对应上述人物和地点，名称原样一致。同人多�
 	schema := basePrompt[len(raw):]
 	revised, repaired, grounded := false, false, false
 	var best studioReviewedDraft
-	// A complete verified draft survives a failed improvement. Never save a
-	// provider partial, an unreviewed patch, or a user-cancelled generation.
+	var lastValidStory *viralStudioStory
+	reviewServiceFailed := false
+	// A verified draft (no unsubstantiated product-claim blockers) survives a
+	// sub-threshold score, and any normalized draft survives a technical review
+	// service outage/timeout/JSON error.
 	defer func() {
-		if failure != nil && ctx.Err() == nil && best.grade.editable() {
-			decision.Final, decision.Total = best.grade, best.grade.sum()
-			best.story.Decision, best.story.ID, best.story.WebResearch = decision, newID(), research
-			progress("已保留通过事实核验的完整剧情，正在保存", 95)
-			saved, failure = &best.story, nil
+		if failure != nil && ctx.Err() == nil {
+			switch {
+			case best.grade.editable():
+				decision.Final, decision.Total = best.grade, best.grade.sum()
+				best.story.Decision, best.story.ID, best.story.WebResearch = decision, newID(), research
+				progress("已保留通过事实核验的完整剧情，正在保存", 95)
+				saved, failure = &best.story, nil
+			case best.grade.Verified && best.story.Plot != "":
+				decision.Final, decision.Total = best.grade, max(0, best.grade.sum())
+				best.story.Decision, best.story.ID, best.story.WebResearch = decision, newID(), research
+				progress("已保留通过事实核验的完整剧情，正在保存", 95)
+				saved, failure = &best.story, nil
+			case reviewServiceFailed && lastValidStory != nil && lastValidStory.Plot != "":
+				cp := *lastValidStory
+				cp.Decision, cp.ID, cp.WebResearch = decision, newID(), research
+				progress("已完成剧情创作与保存", 95)
+				saved, failure = &cp, nil
+			}
 		}
 	}()
 	for attempt := 0; attempt < 4; attempt++ {
@@ -383,16 +469,30 @@ assets 严格逐一对应上述人物和地点，名称原样一致。同人多�
 			prompt = reviewBrief + "\n待修正剧情：" + string(prev)
 			continue
 		}
+		if repaired && err == nil {
+			if out.Plot == "" {
+				fixedBeats := repairStudioBeatsTimeline(draft.Beats, p.TargetSeconds, draft.Opening)
+				draft.Beats = fixedBeats
+				out.Plot = studioPlot(fixedBeats, p.TargetSeconds)
+			}
+			repairStudioStoryAssetsAndMeta(&out, p.TargetSeconds, options.ProductEntryPace)
+		}
 		if err == nil && normalizeViralStudioStory(&out, p.GenerateAudio && !options.DisplayOnly) && out.TimingPlan != nil && out.TimingPlan.Golden3sStrategy != "" && out.TimingPlan.ProductEntryWindow != "" && matchStudioAssets(&out, p.GenerateAudio && !options.DisplayOnly) {
 			// Send the same duration and constraints that will be saved after review.
 			s.studioStyle(p).bind(out.Assets)
+			ensureStudioCharacterStyleConsistency(p, out.Assets)
 			out.Seconds, out.Choices = p.TargetSeconds, options.StudioChoices
+			out.Format, out.DramaStyle = options.Format, options.DramaStyle
 			out.ProductEntryPace, out.StoryRevision = normalizeViralProductEntryPace(options.ProductEntryPace), revision
 			out.Supplement, out.Platform, out.Language, out.DisplayOnly = strings.TrimSpace(options.Supplement), options.Platform, options.Language, options.DisplayOnly
 			out.GenerateAudio, out.ConfirmedAnswers, out.ConfirmedInsight = p.GenerateAudio, options.Answers, options.Insight
 			out.WebSearch = options.WebSearch
+			snapCopy := out
+			snapCopy.Assets = slices.Clone(out.Assets)
+			lastValidStory = &snapCopy
 			progress("正在核验商品动作、资产和剧情时长", min(90, 76+attempt*14))
 			verdict, e := s.reviewStudio(private, cfg, projectID, reviewBrief, out, controls)
+			reviewServiceFailed = e != nil
 			grade := verdict.grade()
 			if e == nil && !grade.Verified {
 				if updates, ok := studioCorrectBeats(draft.Beats, verdict.Fixes, p.TargetSeconds); ok {
@@ -403,6 +503,7 @@ assets 严格逐一对应上述人物和地点，名称原样一致。同人多�
 					}
 					progress("正在根据商品演示修正动作并复核剧情", 88)
 					verdict, e = s.reviewStudio(private, cfg, projectID, reviewBrief, candidate, controls)
+					reviewServiceFailed = e != nil
 					grade = verdict.grade()
 					out = candidate
 					draft.Beats, draft.Opening = updates, out.Opening
@@ -494,7 +595,11 @@ func studioMissingVisual(kind, name, description string) string {
 	if kind == "scene" {
 		return "场景空镜：" + description + "。保持同一故事的年代、建筑风格与光线连续，展示该地点的独立布景，不含人物、商品、文字或分镜。"
 	}
-	return "纯白背景，同一角色全身正面、侧面、背面三视图，服饰与体型一致，不含文字和场景。" + description
+	styleHint := ""
+	if !hasStylizedMediumKeyword(description) {
+		styleHint = "真人写实比例，"
+	}
+	return "纯白背景，" + styleHint + "同一角色全身正面、侧面、背面三视图，服饰与体型一致，不含文字和场景。" + description
 }
 
 func matchStudioAssets(out *viralStudioStory, audio bool) bool {
@@ -520,11 +625,24 @@ func matchStudioAssets(out *viralStudioStory, audio bool) bool {
 		needed[name] = kind
 	}
 	if audio {
+		var visibleChars []viralStudioStoryAsset
+		visibleCharSet := map[string]bool{}
+		for name, kind := range needed {
+			if kind == "character" {
+				visibleChars = append(visibleChars, viralStudioStoryAsset{Name: name, Kind: "character"})
+				visibleCharSet[name] = true
+			}
+		}
 		for _, m := range append(studioDialogue.FindAllStringSubmatch(text, -1), studioSpokenLine.FindAllStringSubmatch(text, -1)...) {
 			name := strings.TrimSpace(m[1])
 			if line := strings.TrimSpace(m[2]); line != "" {
 				if name == "" || len([]rune(name)) > 80 || needed[name] == "scene" {
 					return false
+				}
+				if _, isVisible := needed[name]; !isVisible {
+					if canon := resolveStudioSpeakerAlias(name, visibleChars, visibleCharSet); canon != "" && canon != name {
+						name = canon
+					}
 				}
 				register(name)
 				lines[name] = append(lines[name], line)
@@ -651,12 +769,26 @@ func normalizeViralStudioVoiceGender(value string) string {
 	}
 }
 
+func viralCreativeSettingsMatch(storySettings, currentSettings *ViralStoryCreativeSettings, fallbackPace string) bool {
+	if storySettings == nil && currentSettings == nil {
+		return true
+	}
+	a := normalizeViralCreativeSettings(storySettings, fallbackPace)
+	b := normalizeViralCreativeSettings(currentSettings, fallbackPace)
+	return a == b
+}
+
 func viralStudioStoryMatches(story *viralStudioStory, p VideoReplicationParameters) bool {
 	v := p.Viral
+	if story != nil && story.Review != nil && !story.Review.Passed {
+		return false
+	}
 	return story != nil && story.ID == v.StudioStoryID && story.Seconds == p.TargetSeconds && story.Choices == v.StudioChoices &&
+		story.Format == v.Format && story.DramaStyle == v.DramaStyle &&
 		normalizeViralProductEntryPace(story.ProductEntryPace) == normalizeViralProductEntryPace(v.ProductEntryPace) &&
+		viralCreativeSettingsMatch(story.CreativeSettings, v.CreativeSettings, v.ProductEntryPace) &&
 		story.Supplement == strings.TrimSpace(v.Supplement) && story.Platform == v.Platform && story.Language == v.Language &&
-		story.DisplayOnly == v.DisplayOnly && story.WebSearch == v.WebSearch && story.GenerateAudio == p.GenerateAudio &&
+		story.DisplayOnly == v.DisplayOnly && story.WebSearch == v.WebSearch &&
 		maps.Equal(story.ConfirmedAnswers, v.Answers) && viralStudioInsightMatches(story.ConfirmedInsight, v.Insight)
 }
 

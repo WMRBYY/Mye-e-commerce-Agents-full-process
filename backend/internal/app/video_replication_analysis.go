@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"math"
 	"os"
@@ -25,12 +26,81 @@ import (
 // 与电商 Agent 一致，分析阶段不单独计费，积分只在逐镜头视频生成时按模型报价预扣。
 
 const (
-	videoReplicationAnalysisLease    = 25 * time.Minute
-	videoReplicationAnalysisTimeout  = 24 * time.Minute
-	videoReplicationAnalysisVideos   = 4
-	videoReplicationVisionFrameLimit = 12
-	videoReplicationProfileImages    = 4
+	videoReplicationAnalysisLease      = 25 * time.Minute
+	videoReplicationAnalysisTimeout    = 24 * time.Minute
+	videoReplicationAnalysisHeartbeat  = 20 * time.Second
+	videoReplicationAnalysisStaleAfter = 2 * time.Minute
+	videoReplicationAnalysisVideos     = 4
+	videoReplicationVisionFrameLimit   = 12
+	videoReplicationProfileImages      = 4
 )
+
+var (
+	videoReplicationActiveMu   sync.Mutex
+	videoReplicationActiveRuns = map[string]context.CancelFunc{}
+	videoReplicationActiveWG   sync.WaitGroup
+)
+
+func registerVideoReplicationAnalysis(projectID string, cancel context.CancelFunc) func() {
+	videoReplicationActiveWG.Add(1)
+	videoReplicationActiveMu.Lock()
+	videoReplicationActiveRuns[projectID] = cancel
+	videoReplicationActiveMu.Unlock()
+	return func() {
+		videoReplicationActiveMu.Lock()
+		delete(videoReplicationActiveRuns, projectID)
+		videoReplicationActiveMu.Unlock()
+		videoReplicationActiveWG.Done()
+	}
+}
+
+func isVideoReplicationAnalysisActive(projectID string) bool {
+	videoReplicationActiveMu.Lock()
+	_, ok := videoReplicationActiveRuns[projectID]
+	videoReplicationActiveMu.Unlock()
+	return ok
+}
+
+// DrainVideoReplicationAnalyses waits for in-flight analysis goroutines to finish
+// cleanly during graceful shutdown; if ctx expires first, it cancels them so their
+// fail() handler releases DB leases before exit.
+func (s *Service) DrainVideoReplicationAnalyses(ctx context.Context) {
+	done := make(chan struct{})
+	go func() {
+		videoReplicationActiveWG.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+		return
+	case <-ctx.Done():
+	}
+	videoReplicationActiveMu.Lock()
+	for _, cancel := range videoReplicationActiveRuns {
+		cancel()
+	}
+	videoReplicationActiveMu.Unlock()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+	}
+}
+
+// RecoverOrphanedVideoReplicationAnalyses clears stale analyzing leases left behind
+// by an interrupted API process while keeping Step 1-3 story and asset data intact.
+func (s *Service) RecoverOrphanedVideoReplicationAnalyses() {
+	if s.repo == nil {
+		return
+	}
+	n, err := s.repo.ExpireAllStaleVideoReplicationAnalyses(time.Now().UTC().Add(-videoReplicationAnalysisStaleAfter))
+	if err != nil {
+		slog.Warn("video replication orphan sweep failed", "error", err)
+		return
+	}
+	if n > 0 {
+		slog.Info("recovered orphaned video replication analyses", "count", n)
+	}
+}
 
 // videoReplicationAnalysisSlots 限制单个进程同时运行的分析数，避免 ffmpeg 与模型调用挤占后端。
 var videoReplicationAnalysisSlots = make(chan struct{}, 2)
@@ -123,6 +193,9 @@ func (s *Service) startVideoReplicationAnalysis(userID, projectID string, startV
 	project, err := s.repo.VideoReplicationProject(userID, projectID)
 	if err != nil {
 		return nil, videoReplicationNotFound(err)
+	}
+	if project, err = s.maybeExpireStuckVideoReplicationAnalysis(userID, project); err != nil {
+		return nil, err
 	}
 	if raw, ok := startValues["parameters_json"].(string); ok {
 		project.ParametersJSON = raw
@@ -233,12 +306,30 @@ func (s *Service) runVideoReplicationAnalysis(userID, projectID string, lease ti
 func (s *Service) runVideoReplicationAnalysisWithFee(userID, projectID string, lease time.Time, fee *model.BillingOrder) (result error) {
 	ctx, cancel := context.WithTimeout(withVideoReplicationCostScope(context.Background(), userID, projectID), videoReplicationAnalysisTimeout)
 	defer cancel()
+	unregister := registerVideoReplicationAnalysis(projectID, cancel)
+	defer unregister()
 	delivered := false
 	update := func(values map[string]any) {
 		if _, err := s.repo.UpdateVideoReplicationAnalysis(userID, projectID, lease, values); err != nil {
 			slog.Warn("video replication analysis update failed", "projectId", projectID, "error", err)
 		}
 	}
+	hbDone := make(chan struct{})
+	defer close(hbDone)
+	go func() {
+		ticker := time.NewTicker(videoReplicationAnalysisHeartbeat)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-hbDone:
+				return
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				update(map[string]any{})
+			}
+		}
+	}()
 	fail := func(err error) {
 		result = err
 		slog.Warn("video replication analysis failed", "projectId", projectID, "error", err)
@@ -403,6 +494,13 @@ func (s *Service) analyzeVideoReplicationBase(ctx context.Context, userID, proje
 		return nil, nil, err
 	}
 	visionCfg.TextTimeout = 5 * time.Minute
+	var (
+		wantASR        bool
+		asrUseOmni     bool
+		asrFullVideo   string
+		asrProbe       videoReplicationProbe
+		asrTempPath    string
+	)
 
 	// 第二步：ffprobe/ffmpeg 解析每个参考视频。
 	ffmpegBin, err := renderFfmpegBinary()
@@ -426,13 +524,21 @@ func (s *Service) analyzeVideoReplicationBase(ctx context.Context, userID, proje
 			// 框选：在原视频（裁剪前）对应时间的画面上画红框，让识图模型说出要替换的目标。
 			if videoIndex == 0 && len(params.Regions) > 0 {
 				progress("识别你框选的替换目标", 6)
-				if videoReplicationProductLocked(params) && (probe.DurationMs <= 0 || params.RegionFrameMs >= probe.DurationMs || (videoReplicationTrimmed(params) && (params.RegionFrameMs < params.TrimStartMs || params.RegionFrameMs >= params.TrimEndMs))) {
-					return BadAuthRequest("商品框选画面超出了有效视频区间，请重新框选")
+				if probe.DurationMs <= 0 {
+					return BadAuthRequest("参考视频时长无效，请重新上传")
 				}
-				atMs := min(params.RegionFrameMs, max(0, probe.DurationMs-100))
-				if videoReplicationProductLocked(params) {
-					atMs = params.RegionFrameMs
+				if videoReplicationTrimmed(params) {
+					maxEnd := params.TrimEndMs
+					if maxEnd > probe.DurationMs {
+						maxEnd = probe.DurationMs
+					}
+					if params.RegionFrameMs < params.TrimStartMs {
+						params.RegionFrameMs = params.TrimStartMs
+					} else if params.RegionFrameMs >= maxEnd {
+						params.RegionFrameMs = max(params.TrimStartMs, maxEnd-100)
+					}
 				}
+				atMs := min(max(0, params.RegionFrameMs), max(0, probe.DurationMs-100))
 				marked := filepath.Join(filepath.Dir(path), "regions.jpg")
 				if err := drawVideoReplicationRegions(ctx, ffmpegBin, path, atMs, params.Regions, marked); err != nil {
 					return err
@@ -470,10 +576,9 @@ func (s *Service) analyzeVideoReplicationBase(ctx context.Context, userID, proje
 				}
 			}
 			if videoIndex == 0 && fixedReplicationDuration(params) && params.TargetSeconds > 0 {
-				if probe.DurationMs+videoReplicationDurationSlackMs < int64(params.TargetSeconds)*1000 {
-					return BadAuthRequest("参考视频时长与登记不符，请重新上传")
+				if probe.DurationMs+videoReplicationDurationSlackMs >= int64(params.TargetSeconds)*1000 {
+					probe.DurationMs = int64(params.TargetSeconds) * 1000
 				}
-				probe.DurationMs = int64(params.TargetSeconds) * 1000
 			}
 			if err := validateVideoReplicationDurationLimit(probe.DurationMs, videoReplicationMaxReferenceSeconds(setting)); err != nil {
 				return err
@@ -482,7 +587,7 @@ func (s *Service) analyzeVideoReplicationBase(ctx context.Context, userID, proje
 			progress(fmt.Sprintf("准备完整视频与音轨 %d/%d", videoIndex+1, len(videos)), 10+videoIndex*20/len(videos))
 			if videoReplicationUsesInlineMedia(visionCfg) {
 				// 只收公网视频链接的渠道：境外回源下载国内存储会超时，改为内嵌画面与音轨。
-				media, err := prepareVideoReplicationInlineMedia(ctx, ffmpegBin, path, probe, videoReplicationInlineMaxFrames/len(videos))
+				media, err := prepareVideoReplicationInlineMediaAtMaxFPS(ctx, ffmpegBin, path, probe, videoReplicationInlineMaxFrames/len(videos), videoReplicationInlineMaxFPS(probe.DurationMs, len(videos)))
 				if err != nil {
 					return err
 				}
@@ -533,15 +638,24 @@ func (s *Service) analyzeVideoReplicationBase(ctx context.Context, userID, proje
 				}
 			}
 			// 一键生成默认不做语音识别：成片沿用参考视频原音轨或静音时用不到台词。
+			// 灵犀中枢/爆款策划（params.Viral != nil）始终原创对白，不复用原片台词，跳过独立 ASR 调用。
 			// 先分析再生成（ConfirmFirst）要给出台词时间轴与声音处理建议；替换音频要让人物用参考音色说原台词，都需要识别。
-			if videoIndex == 0 && (videoReplicationNeedsTranscript(params) || videoReplicationAdaptVoice(project.VideoType, params, project.Prompt)) {
-				progress("提取口播与旁白（ASR）", 30)
+			if params.Viral == nil && videoIndex == 0 && (videoReplicationNeedsTranscript(params) || videoReplicationAdaptVoice(project.VideoType, params, project.Prompt)) {
+				wantASR = true
+				asrProbe = probe
 				if setting.asrVisionMode() && visionCfg.TextProvider != nil && qwenOmniChatVideo(*visionCfg.TextProvider) && len(fullVideos) > 0 && probe.HasAudio {
-					transcriber, _ := s.replicationDictation(visionCfg, setting.ASR.Language, projectID, fullVideos[0], probe.DurationMs)
-					analysis.Voice = videoReplicationTranscribedVoice(ctx, transcriber, "")
-				} else {
-					transcriber, unavailable := s.videoReplicationTranscriberFor(userID)
-					analysis.Voice = transcribeVideoReplicationAudio(ctx, path, probe, transcriber, unavailable)
+					asrUseOmni = true
+					asrFullVideo = fullVideos[0]
+				} else if srcFile, openErr := os.Open(path); openErr == nil {
+					if tmpFile, tmpErr := os.CreateTemp("", "yingce-asr-*"+filepath.Ext(path)); tmpErr == nil {
+						if _, cpErr := io.Copy(tmpFile, srcFile); cpErr == nil {
+							asrTempPath = tmpFile.Name()
+						} else {
+							_ = os.Remove(tmpFile.Name())
+						}
+						_ = tmpFile.Close()
+					}
+					_ = srcFile.Close()
 				}
 			}
 			return nil
@@ -555,7 +669,7 @@ func (s *Service) analyzeVideoReplicationBase(ctx context.Context, userID, proje
 		frames = frames[:videoReplicationVisionFrameLimit]
 	}
 
-	// 第三步 + 第四步：并发执行「视频理解」与「商品/模特/背景素材建档」，显著缩短分析耗时。
+	// 第三步 + 第四步：并发执行「视频理解」「ASR 听写」与「商品/模特/背景素材建档」，显著缩短分析耗时。
 	progress("AI 理解完整视频、动作、声音、字幕与上传素材", 35)
 	analysis.VisionModel = visionCfg.TextModel
 	needProfile := params.Viral == nil && len(products)+len(models)+len(backgrounds) > 0
@@ -563,16 +677,47 @@ func (s *Service) analyzeVideoReplicationBase(ctx context.Context, userID, proje
 		profileAnalysis VideoReplicationAnalysis
 		profileErr      error
 		profileWG       sync.WaitGroup
+		asrVoice        *VideoReplicationVoice
+		asrWG           sync.WaitGroup
 	)
+	if wantASR {
+		asrWG.Add(1)
+		go func() {
+			defer asrWG.Done()
+			if asrTempPath != "" {
+				defer os.Remove(asrTempPath)
+			}
+			if asrUseOmni {
+				asrCfg := replicationFastVisionConfig(visionCfg, "asr", 2048)
+				transcriber, _ := s.replicationDictation(asrCfg, setting.ASR.Language, projectID, asrFullVideo, asrProbe.DurationMs)
+				asrVoice = videoReplicationTranscribedVoice(ctx, transcriber, "")
+			} else if asrTempPath != "" {
+				transcriber, unavailable := s.videoReplicationTranscriberFor(userID)
+				asrVoice = transcribeVideoReplicationAudio(ctx, asrTempPath, asrProbe, transcriber, unavailable)
+			}
+		}()
+	}
 	if needProfile {
 		profileWG.Add(1)
 		go func() {
 			defer profileWG.Done()
-			profileErr = s.profileVideoReplicationAssets(ctx, visionCfg, userID, projectID, &profileAnalysis, products, models, params.ProductName, backgrounds...)
+			profileCfg := replicationFastVisionConfig(visionCfg, "profile", 3072)
+			profileErr = s.profileVideoReplicationAssets(ctx, profileCfg, userID, projectID, &profileAnalysis, products, models, params.ProductName, backgrounds...)
 		}()
 	}
-	understandErr := s.understandVideoReplicationShots(ctx, visionCfg, projectID, analysis, frames, inlineMedia, fullVideos, params.Viral != nil, replicationSkillText(project.VideoType, params, "inspect"))
+	understandCfg := replicationFastVisionConfig(visionCfg, "vision", 4096)
+	understandErr := s.understandVideoReplicationShots(ctx, understandCfg, projectID, analysis, frames, inlineMedia, fullVideos, params.Viral != nil, replicationSkillText(project.VideoType, params, "inspect"))
 	profileWG.Wait()
+	asrWG.Wait()
+	if wantASR {
+		analysis.Voice = asrVoice
+	}
+	var briefErr errViralReferenceBriefInvalid
+	if params.Viral != nil && errors.As(understandErr, &briefErr) && len(analysis.Videos) > 0 && len(analysis.Videos[0].Shots) > 0 {
+		slog.Warn("viral reference creative brief deterministically repaired after retry", "projectId", projectID, "error", briefErr.err)
+		analysis.Summary.CreativeBrief = repairReferenceViralCreativeBrief(analysis.Summary.CreativeBrief, analysis.Videos)
+		understandErr = nil
+	}
 	if understandErr != nil {
 		return nil, nil, fmt.Errorf("视频理解失败：%w", understandErr)
 	}
@@ -588,7 +733,18 @@ func (s *Service) analyzeVideoReplicationBase(ctx context.Context, userID, proje
 		analysis.Background = profileAnalysis.Background
 		analysis.Materials = profileAnalysis.Materials
 		if len(products) > 0 && analysis.Product == nil {
-			return nil, nil, BadAuthRequest("未能从商品主图中确认商品本体，请补充清晰的实物图。包装图和参数表会分别使用。")
+			for _, mat := range analysis.Materials {
+				if (mat.Category == model.VideoReplicationAssetProductImage || mat.Category == model.VideoReplicationAssetApparelImage || mat.Category == model.VideoReplicationAssetPackagingImage || mat.Category == model.VideoReplicationAssetProductDetailImage) && len(mat.Profile) > 0 {
+					analysis.Product = mat.Profile
+					break
+				}
+			}
+			if analysis.Product == nil {
+				analysis.Product = map[string]any{
+					"category":   "商品",
+					"appearance": firstNonEmpty(strings.TrimSpace(params.ProductName), "以用户上传的商品参考图实物外观与配色细节为准"),
+				}
+			}
 		}
 	}
 
@@ -616,6 +772,23 @@ func (s *Service) analyzeVideoReplicationBase(ctx context.Context, userID, proje
 	analysis.voiceCast = s.recommendVideoReplicationVoices(ctx, planningCfg, project, assets, analysis, storyboard)
 	analysis.AnalyzedAt = time.Now()
 	return analysis, storyboard, nil
+}
+
+func replicationFastVisionConfig(cfg ecommerceProviderConfig, stage string, outputTokens int) ecommerceProviderConfig {
+	if strings.TrimSpace(cfg.TextThinkingLevel) == "" {
+		cfg.TextThinkingLevel = ThinkingLevelOff
+	}
+	meta := map[string]any{}
+	for k, v := range cfg.TextMetadata {
+		meta[k] = v
+	}
+	meta["source"] = "video-replication"
+	meta["stage"] = stage
+	cfg.TextMetadata = meta
+	if outputTokens > 0 && (cfg.TextOutputTokens == 0 || cfg.TextOutputTokens > outputTokens) {
+		cfg.TextOutputTokens = outputTokens
+	}
+	return cfg
 }
 
 func (s *Service) understandVideoReplicationShots(ctx context.Context, cfg ecommerceProviderConfig, projectID string, analysis *VideoReplicationAnalysis, frames []videoReplicationFrame, inlineMedia []videoReplicationInlineMedia, fullVideos []string, requireCreativeBrief bool, skills ...string) error {
@@ -660,14 +833,14 @@ func (s *Service) understandVideoReplicationShots(ctx context.Context, cfg ecomm
 	system += videoReplicationDeliveryAnalysisRule
 	if len(skills) > 0 && skills[0] != "" {
 		system += "\n本轮只分析原片，在对应镜头的已有字段标注这些可见事实，禁止猜测尚未提供的新品信息。\n" + skills[0]
-		system += "\n每个 shots 项另写 productEffect，记录商品实际演示的主要可见输出：projection（投出成像）、light（仅亮灯或光束）、spray（喷射）、display（屏幕内容）、motion（驱动运动），没有或看不清则留空。productDisplay 按时间记录触发、正背侧、出口朝向、落点、图案运动及人物互动，区分点亮和出现投影图案的时刻。环境光、阴影、仅印在包装上的演示图不算。"
+		system += "\n每个 shots 项另写 productEffect，记录商品实际演示的主要可见输出：projection（投出成像）、light（仅亮灯或光束）、spray（喷射）、display（屏幕内容）、motion（驱动运动），没有或看不清则留空。productDisplay 按时间记录触发、正背侧、出口朝向、落点、图案运动及人物互动，区分点亮和出现投影图案的时刻。对于全品类 motion 类活动部件，必须写清具体活动部位、运动方向（如向前合拢/向内折叠/左右摆动/开合/升降，而非笼统写“上下扇动/抖动”）、起止极限姿态与精确的自遮挡/接触/闭合终点（例如“双耳向前合拢完全盖住眼睛/面部，停留片刻再向两侧展开露出双眼”），并注明非正面/背面机位实际看到的是纯色外层还是带图案表面。环境光、阴影、仅印在包装上的演示图不算。"
 	}
 	prompt := fmt.Sprintf(`附件按 V1、V2 顺序提供完整参考视频（保留原有音轨），请完整理解时间线。以下是 ffmpeg 检测得到的镜头时间，仅用于对齐 ref；界面预览帧索引为 %s，预览帧不代替视频输入。
 镜头列表：%s
 主参考视频语音识别（带时间戳）：%s
 请输出 JSON：
 {"overall":{"scenes":"场景数量与概括","people":"出镜人物数量","products":"出现的商品数量","voiceType":"on_camera(人物对镜口播)/narration(画外旁白)/dialogue(多人对话)/music(纯背景音乐)/silent(无声)/unknown 之一，结合语音文本与画面中人物是否对镜说话判断","speakerCount":"说话人数推断","music":"背景音乐判断","soundEffects":"音效判断","marketing":"营销结构（如 痛点-卖点-证明-行动号召）","speakers":[{"id":"S1","label":"说话人称呼，如 出镜女主播 / 画外旁白","gender":"男/女/不确定","age":"年龄段","tone":"语气语速","onCamera":true}]},
-"summary":{`+viralCreativeSchema+`,"structure":"整体镜头结构与叙事顺序","rhythm":"节奏（慢/中/快及依据）","editingPace":"剪辑节奏与平均镜头时长","style":"视觉风格","mood":"氛围","hook":"开场钩子","subtitles":"字幕形式与内容概括，没有则写无","voiceover":"口播/旁白推断，无法判断写无法判断"},
+"summary":{`+viralCreativeSchema+`,"rawEnvironment":"原片原始拍摄环境隔离记录（桌面/电脑/显示器/键盘/杂物/灯光色温/无关人物/原房间），严禁继承到新剧情","operationClips":[{"id":"opclip-1","startSec":0.0,"endSec":4.0,"operationName":"具体操作名称","targetPart":"精确操作部位及所在面","actionSequence":"动作先后顺序","productState":"操作前后状态","motionTrajectory":"手部/工具/商品运动轨迹","functionalFeedback":"可观察的功能反馈","precisionLevel":"high|medium|low","qualityScore":85,"reusable":true,"rawEnvironment":"该片段中需剥离替换的原始背景描述","foregroundBox":[0.1,0.1,0.9,0.9]}],"structure":"整体镜头结构与叙事顺序","rhythm":"节奏（慢/中/快及依据）","editingPace":"剪辑节奏与平均镜头时长","style":"视觉风格","mood":"氛围","hook":"开场钩子","subtitles":"字幕形式与内容概括，没有则写无","voiceover":"口播/旁白推断，无法判断写无法判断"},
 "shots":[{"ref":"V1-S1","shotSize":"景别","camera":"运镜","scene":"场景","action":"主体动作","personAction":"人物动作与表情神态（如微笑、眨眼、看向镜头、开口说话），无人物写无","productDisplay":"商品外形和可见结构、开口与连接点、软硬材质；按时间写手如何操作、物体如何接合及松手后的支撑或运动，明确遮挡和不可见部分，不猜测功能","lighting":"光线","composition":"构图","subtitle":"画面字幕原文，没有写空串","voiceover":"这个镜头时间段内音轨里人物说出的台词原文（逐字听写，不改写、不总结；背景音乐歌词不算），没有人声写空串"}],
 "recommendation":{"camera":"推荐运镜（一句话）","rhythm":"慢节奏/正常/快速/跟随参考视频 之一","lighting":"自然光/柔光/电影光/商业棚拍 之一或组合","mood":"推荐氛围（一句话）"}}
 shots 必须包含所有镜头，按视频时间线实际观察动作、运镜、声音与字幕，不要从静态图片猜测。`, strings.Join(imageOrder, "、"), string(timingJSON), transcript)
@@ -687,14 +860,18 @@ shots 必须包含所有镜头，按视频时间线实际观察动作、运镜�
 	if len(skills) > 0 && skills[0] != "" {
 		prompt += "\n仅当整个镜头是固定机位、前景底部唯一一台投影设备背向相机静置、首中尾都在同一位置且无人手或其他遮挡时，给这一项 shots 补充 projectorBox：[左,上,右,下] 四个整数，画面左上角为0,0，右下角为1000,1000。只紧贴实物机身，排除光束、投影内容和人物。camera 写固定机位，productDisplay 写明投影设备、静置及前景底部位置。任一条件无法确认就省略此框。"
 	}
-	const observationRule = "只按附件观察参考片的题材和画风。看不到年代线索时把年代写入 uncertainty，不编造年代。evidence 至少一条具体观察，video 从 1 开始，start/end 用该片段内的秒数。"
+	const observationRule = "只按附件观察参考片的题材和画风。看不到年代线索时把年代写入 uncertainty，不编造年代。evidence 至少一条具体观察，video 从 1 开始，start/end 用该片段内的秒数。对于商品实拍演示类参考视频，必须将商品本体与真实操作从原始拍摄环境剥离：rawEnvironment 如实记录原片桌面、电脑、显示器、键盘、杂物、灯光和无关人物；creativeBrief 只提炼可借鉴的拍摄手法、景别与节奏，严禁将原片杂乱桌面/电脑屏幕粉光等背景当作新片美术风格！operationClips 提取所有清晰可见的真实操作片段（按钮触发、插线、机械运动、开合、安装拆卸、功能反馈等），foregroundBox 使用归一化 [x1,y1,x2,y2]（0–1 或 0–1000）框住商品本体+操作手部+工具/配件。"
 	prompt += "\n" + observationRule
 	if len(fullVideos) == 0 && len(inlineMedia) == 0 {
 		return fmt.Errorf("完整视频未传入，无法执行视频理解")
 	}
 	call := func(prompt string, out any) error {
 		if len(inlineMedia) > 0 {
-			inlinePrompt := "附件是约 1 帧/秒的抽帧和完整音轨，不是逐帧视频。仅描述实际可见与可听内容；快速动作、镜间运动和未采样细节写为不确定，不假称完整观察。\n" + prompt
+			rateNote := "约 1 帧/秒"
+			if inlineMedia[0].FPS > 1.05 {
+				rateNote = fmt.Sprintf("约 %.1f 帧/秒", inlineMedia[0].FPS)
+			}
+			inlinePrompt := "附件是" + rateNote + "的抽帧和完整音轨。仅描述在抽帧中真实可见与可听内容；严禁脑补原片未发生的机身倾倒、剧烈摇晃、挥臂或摇头动作；凡涉及可动/开合/翻折部件（如盖子闭合、双耳向前合拢遮住眼睛再展开等），必须逐帧核对运动方向与遮挡终点，如实写清是否盖住自身部位。\n" + prompt
 			return s.videoReplicationInlineChatJSON(ctx, cfg, "vision", system, inlinePrompt, inlineMedia, out)
 		}
 		return s.videoReplicationChatJSON(ctx, cfg, "vision", projectID, system, prompt, nil, fullVideos, out)
@@ -716,21 +893,24 @@ shots 必须包含所有镜头，按视频时间线实际观察动作、运镜�
 	if len(result.Shots) == 0 {
 		return fmt.Errorf("模型未返回镜头拆解")
 	}
+	var deferredBriefErr error
 	if requireCreativeBrief {
-		normalizeViralCreativeBrief(result.Summary.CreativeBrief)
+		sanitizeReferenceViralCreativeBrief(result.Summary.CreativeBrief, analysis.Videos)
 		if err := validateViralReferenceBrief(result.Summary.CreativeBrief, analysis.Videos); err != nil {
 			var retry struct {
 				CreativeBrief *ViralCreativeBrief `json:"creativeBrief"`
 			}
 			request := "前一次参考片档案未通过校验：" + err.Error() + "。请重新观察相同附件，仅输出 {" + viralCreativeSchema + "}。" + observationRule + "\n镜头时间范围：" + string(timingJSON)
-			if err := call(request, &retry); err != nil {
-				return fmt.Errorf("补充识别参考片题材与画风：%w", err)
+			if retryErr := call(request, &retry); retryErr != nil {
+				return retryErr
 			}
-			normalizeViralCreativeBrief(retry.CreativeBrief)
-			if err := validateViralReferenceBrief(retry.CreativeBrief, analysis.Videos); err != nil {
-				return err
+			sanitizeReferenceViralCreativeBrief(retry.CreativeBrief, analysis.Videos)
+			if retryErr := validateViralReferenceBrief(retry.CreativeBrief, analysis.Videos); retryErr != nil {
+				result.Summary.CreativeBrief = retry.CreativeBrief
+				deferredBriefErr = errViralReferenceBriefInvalid{err: fmt.Errorf("参考片档案校验未通过：%w", retryErr)}
+			} else {
+				result.Summary.CreativeBrief = retry.CreativeBrief
 			}
-			result.Summary.CreativeBrief = retry.CreativeBrief
 		}
 	}
 	byRef := map[string]map[string]any{}
@@ -760,6 +940,55 @@ shots 必须包含所有镜头，按视频时间线实际观察动作、运镜�
 		}
 	}
 	analysis.Summary = result.Summary
+	if summaryRaw, ok := raw["summary"].(map[string]any); ok {
+		if rawClips, ok := summaryRaw["operationClips"].([]any); ok {
+			var parsedClips []ReferenceOperationClip
+			for idx, item := range rawClips {
+				m, _ := item.(map[string]any)
+				if m == nil {
+					continue
+				}
+				clip := ReferenceOperationClip{
+					ID:                 stringValue(m["id"]),
+					VideoIndex:         1,
+					StartSec:           anyFloatValue(m["startSec"]),
+					EndSec:             anyFloatValue(m["endSec"]),
+					OperationName:      stringValue(m["operationName"]),
+					TargetPart:         stringValue(m["targetPart"]),
+					ActionSequence:     stringValue(m["actionSequence"]),
+					ProductState:       stringValue(m["productState"]),
+					MotionTrajectory:   stringValue(m["motionTrajectory"]),
+					FunctionalFeedback: stringValue(m["functionalFeedback"]),
+					PrecisionLevel:     stringValue(m["precisionLevel"]),
+					QualityScore:       int(anyFloatValue(m["qualityScore"])),
+					RawEnvironment:     stringValue(m["rawEnvironment"]),
+				}
+				if rv, ok := m["reusable"].(bool); ok {
+					clip.Reusable = rv
+				}
+				if vi := int(anyFloatValue(m["videoIndex"])); vi > 0 {
+					clip.VideoIndex = vi
+				}
+				if boxArr, ok := m["foregroundBox"].([]any); ok && len(boxArr) == 4 {
+					vals := make([]float64, 4)
+					for k := 0; k < 4; k++ {
+						vals[k] = anyFloatValue(boxArr[k])
+					}
+					clip.ForegroundBox = normalizeForegroundBoxSlice(vals)
+				}
+				if normalized, ok := normalizeReferenceOperationClip(clip, idx, analysis.Videos); ok {
+					parsedClips = append(parsedClips, normalized)
+				}
+			}
+			analysis.Summary.OperationClips = parsedClips
+		}
+		if rawEnv := strings.TrimSpace(stringValue(summaryRaw["rawEnvironment"])); rawEnv != "" {
+			analysis.Summary.RawEnvironment = videoReplicationClipRunes(rawEnv, 400)
+		}
+	}
+	if analysis.Summary.CreativeBrief != nil {
+		sanitizeRawEnvFromCreativeBrief(analysis.Summary.CreativeBrief, splitEnvTerms(analysis.Summary.RawEnvironment), false, "")
+	}
 	analysis.Recommendation = result.Recommendation
 	shotCount := 0
 	for _, video := range analysis.Videos {
@@ -800,8 +1029,15 @@ shots 必须包含所有镜头，按视频时间线实际观察动作、运镜�
 		analysis.Recommendation.Seconds = int(math.Round(float64(primary.DurationMs) / 1000))
 		analysis.Recommendation.Ratio = videoReplicationRatioName(primary.Width, primary.Height)
 	}
-	return nil
+	return deferredBriefErr
 }
+
+type errViralReferenceBriefInvalid struct {
+	err error
+}
+
+func (e errViralReferenceBriefInvalid) Error() string { return e.err.Error() }
+func (e errViralReferenceBriefInvalid) Unwrap() error { return e.err }
 
 func videoReplicationRatioName(width, height int) string {
 	if width <= 0 || height <= 0 {
@@ -868,7 +1104,26 @@ func (s *Service) profileVideoReplicationMaterial(ctx context.Context, cfg ecomm
 		}
 	}
 	if materialEvidence(profile) == "" {
-		return fmt.Errorf("%s 未返回可用的素材理解结果", item.Label)
+		if profile == nil {
+			profile = map[string]any{}
+		}
+		switch item.Category {
+		case model.VideoReplicationAssetFaceImage, model.VideoReplicationAssetModelImage:
+			profile["appearance"] = firstNonEmpty(strings.TrimSpace(item.Name), "以上传人物参考图的外貌、发型与穿搭特征为准")
+			if analysis.Model == nil {
+				analysis.Model = profile
+			}
+		case model.VideoReplicationAssetBackgroundImage:
+			profile["environment"] = firstNonEmpty(strings.TrimSpace(item.Name), "以上传背景参考图的空间环境与光线透视为准")
+			if analysis.Background == nil {
+				analysis.Background = profile
+			}
+		default:
+			profile["appearance"] = firstNonEmpty(strings.TrimSpace(productName), strings.TrimSpace(item.Name), "以上传商品参考图的整体外观、颜色与细节为准")
+			if analysis.Product == nil && (item.Category == model.VideoReplicationAssetProductImage || item.Category == model.VideoReplicationAssetApparelImage) {
+				analysis.Product = profile
+			}
+		}
 	}
 	raw, err := json.Marshal(profile)
 	if err != nil {

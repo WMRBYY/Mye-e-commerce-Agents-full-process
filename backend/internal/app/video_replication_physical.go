@@ -66,7 +66,7 @@ const replicationPhysicalRequest = `
 每段增加 physical 数组，对 placements 中每个 product 且 visible 的 cut 各写一条，纯包装、倒影及未出镜不写。先看原片，再独立确认上传实物的品类及结构。根据物体实际使用方式分析，无需猜具体型号。多件分别说明，不合并实物。
 {"cut":1,"sourceView":"原片机位看到的单一方位面","view":"新品在该原片机位呈现的同一方位面（与sourceView一致）","support":"具体承重点或接触位置和遮挡变化","parts":"对应新品图的真实部件、相对位置与活动方式","action":"按新品结构重现动作及结束状态","effect":"有功能写对应 functions.kind，无演示或已确认取消写 none","fit":"matched 或 adapted 或 unknown"}
 sourceView、view 均只能从 正面/背面/左侧/右侧/斜前/斜后/俯视/仰视/转动/局部/对称/多向 选一个标准词（禁写斜杠组合或X转Y）。以原片相机机位为准，绝不照搬静态商品图机位；cuts 已给出 sourceView 时，physical.sourceView 与 physical.view 均原样填写该值，新品按键/喷口/把手在不同侧面时只改写手指或人物触达部位，不扭转机身机位。转动镜头 sourceView、view 均填 转动，在 action 写清始末方向；多向在 action 写清各件朝向。support、parts、action 各写具体观察，建议各 12–30 字。静止时写真实支撑和保持状态，不添加不存在的交互。
-同类结构与动作可直接承接写 matched。结构不同但有可核实的替代动作写 adapted，说明对应关系。原片没有的功能不得新增。功能方向按整件朝向、真实出口和作用区域独立核对。关键部位、用途、实物身份无法核实或多张图冲突时写 unknown，禁止猜测。
+同类结构与动作可直接承接写 matched。结构不同但有可核实的替代动作写 adapted，说明对应关系。原片没有的功能不得新增。功能方向按整件朝向、真实出口和作用区域独立核对。背面、斜后、侧背或底面视角下，parts 只能填写该机位真实可见的外层/背面结构与材质，严禁将正面或内侧专属印花、花纹、Logo、五官或屏幕图案复制写入背面或外表面。关键部位、用途、实物身份无法核实或多张图冲突时写 unknown，禁止猜测。
 按实际受力和动作选择规则，可同时适用。落地或固定物看底座、支脚、安装面与承重，坐卧要有人体接触和合理尺度。开合或折叠沿实物铰链、导轨、旋盖、卡扣，固定部分不跟随移动。手持与穿戴核对抓握点、左右、松手及遮挡。食品、柔性物、液体关注切分、形变、剩余量、开口与流向。电器、喷射和玩具关注控制部位、输出方向及作用范围。其他实物按可观察的几何、材质、接触与状态变化判断。`
 
 func replicationView(s string) string {
@@ -259,7 +259,9 @@ func replicationPhysicalTimeline(a *VideoReplicationAnalysis, b *VideoReplicatio
 			return "", BadAuthRequest("商品与原片镜头未对齐，请重新分析。尚未提交视频生成")
 		}
 		if err := validatePhysicalSegment(&seg, cuts); err != nil {
-			return "", err
+			repairSegmentFunctions(&seg, cuts, VideoReplicationParameters{}, "", a.Structure)
+			repairSegmentPlacements(&seg, cuts, []string{VideoReplicationTypeProduct}, true)
+			repairSegmentPhysical(&seg, cuts)
 		}
 		offset := sh.SourceStartMs
 		if t.shotID == videoReplicationNativeShotID {

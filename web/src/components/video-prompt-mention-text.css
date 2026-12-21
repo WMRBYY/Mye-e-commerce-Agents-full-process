@@ -1,0 +1,188 @@
+.vpm-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    height: 22px;
+    max-width: min(240px, 100%);
+    margin: 0 3px;
+    padding: 2px 7px 2px 3px;
+    border-radius: 6px;
+    border: 1px solid color-mix(in srgb, currentColor 16%, transparent);
+    background: color-mix(in srgb, currentColor 9%, transparent);
+    color: inherit;
+    font-family: inherit;
+    font-size: 12px;
+    font-weight: 500;
+    line-height: 1;
+    vertical-align: -4px;
+    white-space: nowrap;
+    text-decoration: none;
+    box-sizing: border-box;
+    transition:
+        background-color 0.16s ease,
+        border-color 0.16s ease,
+        transform 0.16s ease;
+}
+
+button.vpm-chip {
+    appearance: none;
+    cursor: pointer;
+}
+
+button.vpm-chip:hover {
+    background: color-mix(in srgb, currentColor 14%, transparent);
+    border-color: color-mix(in srgb, currentColor 26%, transparent);
+}
+
+button.vpm-chip:focus-visible {
+    outline: 2px solid color-mix(in srgb, currentColor 45%, transparent);
+    outline-offset: 1px;
+}
+
+.vpm-chip-thumb {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 16px;
+    height: 16px;
+    flex: 0 0 16px;
+    border-radius: 4px;
+    overflow: hidden;
+    background: color-mix(in srgb, currentColor 12%, transparent);
+}
+
+.vpm-chip-thumb img,
+.vpm-chip-thumb video {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+}
+
+.vpm-chip-thumb-icon {
+    width: 11px;
+    height: 11px;
+    opacity: 0.86;
+}
+
+.vpm-chip-label {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    letter-spacing: 0.01em;
+}
+
+.vpm-hover-card {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 4px;
+    max-width: 188px;
+}
+
+.vpm-hover-media {
+    width: 168px;
+    height: 168px;
+    border-radius: 8px;
+    overflow: hidden;
+    background: rgba(9, 10, 12, 0.92);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.vpm-hover-media img,
+.vpm-hover-media video {
+    display: block;
+    max-width: 100%;
+    max-height: 100%;
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+}
+
+.vpm-hover-caption {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 11.5px;
+    line-height: 1.35;
+    color: rgba(255, 255, 255, 0.9);
+    padding: 0 2px;
+}
+
+.vpm-hover-caption small {
+    color: rgba(255, 255, 255, 0.56);
+    font-size: 11px;
+    flex-shrink: 0;
+}
+
+.vpm-lightbox-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 1500;
+    display: grid;
+    place-items: center;
+    padding: 24px;
+    background: rgba(6, 7, 10, 0.82);
+    backdrop-filter: blur(6px);
+}
+
+.vpm-lightbox-dialog {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 10px;
+    max-width: min(920px, calc(100vw - 40px));
+    max-height: calc(100dvh - 48px);
+}
+
+.vpm-lightbox-media {
+    max-width: 100%;
+    max-height: calc(100dvh - 110px);
+    border-radius: 12px;
+    object-fit: contain;
+    background: #090a0c;
+    box-shadow: 0 24px 64px rgba(0, 0, 0, 0.55);
+}
+
+.vpm-lightbox-audio {
+    min-width: min(420px, calc(100vw - 56px));
+    padding: 20px 22px;
+    border-radius: 14px;
+    background: #16181d;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    color: #f3f4f6;
+}
+
+.vpm-lightbox-close {
+    position: absolute;
+    top: -12px;
+    right: -12px;
+    width: 32px;
+    height: 32px;
+    border-radius: 999px;
+    border: 1px solid rgba(255, 255, 255, 0.18);
+    background: rgba(15, 17, 22, 0.88);
+    color: #f3f4f6;
+    display: grid;
+    place-items: center;
+    cursor: pointer;
+}
+
+.vpm-lightbox-close:hover {
+    background: rgba(28, 31, 38, 0.96);
+}
+
+.vpm-lightbox-title {
+    font-size: 13px;
+    font-weight: 500;
+    color: rgba(255, 255, 255, 0.88);
+    text-align: center;
+}

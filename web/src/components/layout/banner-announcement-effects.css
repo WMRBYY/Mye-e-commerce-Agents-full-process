@@ -1,340 +1,570 @@
-.banner-side-effects {
-    --scene-delay: 0ms;
-    --scene-lines-scale: 1;
-    --scene-duration: 8s;
-    --first-burst-x: 39%;
-    --second-burst-x: 63%;
+/* ==========================================================================
+   顶部常驻通知条 · LibTV / React Bits 风格无缝循环动态舞台
+   严格遵守无缝循环约束：
+   1. 双轨 200% 宽度平移（translate3d(0) -> translate3d(-50%)）或精确周期平铺位移
+   2. 严禁静止冻结帧、严禁后台预览限制播放次数、严禁 hover 暂停中断
+   3. 全程 GPU 合成（transform / opacity），配合负 animation-delay 实现首帧即流动
+   ========================================================================== */
+
+.banner-fx {
     position: absolute;
-    grid-area: 1 / 1 / 2 / 2;
     inset: 0;
-    contain: paint;
+    z-index: 0;
+    overflow: hidden;
     pointer-events: none;
+    contain: strict;
 }
 
-.banner-side-effects[data-side="end"] {
-    --scene-delay: 230ms;
-    --scene-lines-scale: -1;
-    --first-burst-x: 61%;
-    --second-burst-x: 37%;
-    grid-column: 3 / 4;
-    inset-inline-end: var(--banner-action-space);
-}
-
-.banner-announcement-main,
-.banner-announcement-actions {
-    position: relative;
-    z-index: 1;
-}
-
-.banner-effect-lines {
+/* ==========================================================================
+   1. 公告（notice）— 星河极光 · Aurora Silk Flow
+   ========================================================================== */
+.fx-aurora-ribbon {
     position: absolute;
-    inset: 0 4%;
-    transform: scaleX(var(--scene-lines-scale));
+    inset: -20% auto -20% 0;
+    display: flex;
+    width: 200%;
+    will-change: transform;
 }
 
-.banner-effect-lines i {
-    --line-index: 0;
-    --line-tilt: -13deg;
-    --line-color: var(--banner-signal);
+.fx-aurora-half {
+    flex: 0 0 50%;
+    height: 100%;
+    background:
+        radial-gradient(28% 72% at 18% 35%, rgba(129, 140, 248, 0.36), transparent 72%),
+        radial-gradient(32% 76% at 52% 68%, rgba(167, 139, 250, 0.28), transparent 74%),
+        radial-gradient(26% 68% at 84% 38%, rgba(96, 165, 250, 0.32), transparent 72%),
+        linear-gradient(
+            90deg,
+            transparent 0%,
+            rgba(199, 210, 254, 0.14) 18%,
+            transparent 36%,
+            rgba(165, 180, 252, 0.18) 54%,
+            transparent 72%,
+            rgba(129, 140, 248, 0.14) 88%,
+            transparent 100%
+        );
+}
+
+.fx-aurora-orb {
     position: absolute;
-    inset-inline-start: calc(2% + var(--line-index) * 11%);
-    inset-block-start: calc(24% + var(--line-index) * 17%);
-    width: 74%;
-    height: 1px;
-    background: linear-gradient(90deg, transparent 4%, color-mix(in srgb, var(--line-color) 30%, transparent) 45%, transparent 94%);
-    transform: rotate(var(--line-tilt));
-    transform-origin: 55% 50%;
-}
-
-.banner-effect-lines i:nth-child(2) {
-    --line-index: 1;
-}
-.banner-effect-lines i:nth-child(3) {
-    --line-index: 2;
-}
-.banner-effect-lines i:nth-child(4) {
-    --line-index: 3;
-}
-
-[data-banner-type="activity"] .banner-effect-lines i:nth-child(2n) {
-    --line-color: var(--palette-banner-warning-signal);
-    --line-tilt: 9deg;
-}
-
-[data-banner-type="notice"] .banner-effect-lines i {
-    --line-tilt: 0deg;
-    inset-block-start: calc(30% + var(--line-index) * 13%);
-    width: 68%;
     border-radius: 50%;
+    filter: blur(22px);
+    opacity: 0.45;
+    will-change: transform, opacity;
 }
 
-[data-banner-type="update"] .banner-effect-lines i {
-    --line-tilt: -24deg;
-    height: 2px;
-    background: linear-gradient(90deg, transparent 34%, color-mix(in srgb, var(--line-color) 48%, transparent), transparent 91%);
+.fx-aurora-orb-a {
+    left: 10%;
+    top: -40%;
+    width: 260px;
+    height: 92px;
+    background: radial-gradient(circle, rgba(165, 180, 252, 0.65), transparent 72%);
 }
 
-[data-banner-type="warning"] .banner-effect-lines i {
-    --line-tilt: -37deg;
-    inset-inline-start: calc(32% + var(--line-index) * 8%);
-    inset-block-start: 46%;
-    width: min(30%, 42px);
-    height: 16px;
-    border-block-start: 1px solid color-mix(in srgb, var(--line-color) 64%, transparent);
-    border-inline-end: 1px solid color-mix(in srgb, var(--line-color) 55%, transparent);
-    background: none;
-    transform: skewX(-18deg) rotate(7deg);
+.fx-aurora-orb-b {
+    right: 12%;
+    bottom: -45%;
+    width: 240px;
+    height: 86px;
+    background: radial-gradient(circle, rgba(125, 211, 252, 0.52), transparent 72%);
 }
 
-.banner-effect-firework {
-    --burst-scale: 1;
-    --burst-delay: var(--scene-delay);
+.fx-aurora-edge {
     position: absolute;
-    top: 54%;
-    left: var(--first-burst-x);
+    inset: auto auto 0 0;
+    display: flex;
+    width: 200%;
+    height: 1.5px;
+    will-change: transform;
+}
+
+.fx-aurora-edge-half {
+    flex: 0 0 50%;
+    height: 100%;
+    background: linear-gradient(
+        90deg,
+        transparent 0%,
+        rgba(199, 210, 254, 0.18) 20%,
+        rgba(224, 231, 255, 0.85) 36%,
+        rgba(147, 197, 253, 0.55) 48%,
+        transparent 64%,
+        rgba(196, 181, 253, 0.42) 82%,
+        transparent 100%
+    );
+}
+
+/* ==========================================================================
+   2. 活动（activity）— 流光霓虹 · Prismatic Stardust Stream
+   ========================================================================== */
+.fx-festive-mesh {
+    position: absolute;
+    inset: -24% auto -24% 0;
+    display: flex;
+    width: 200%;
+    will-change: transform;
+}
+
+.fx-festive-half {
+    flex: 0 0 50%;
+    height: 100%;
+    background:
+        radial-gradient(24% 80% at 15% 42%, rgba(255, 122, 182, 0.42), transparent 72%),
+        radial-gradient(22% 76% at 44% 58%, rgba(255, 217, 138, 0.34), transparent 72%),
+        radial-gradient(26% 80% at 72% 35%, rgba(244, 114, 182, 0.38), transparent 74%),
+        radial-gradient(20% 72% at 92% 62%, rgba(251, 191, 36, 0.28), transparent 72%);
+}
+
+.fx-festive-sheen {
+    position: absolute;
+    inset: 0 auto 0 0;
+    display: flex;
+    width: 200%;
+    will-change: transform;
+}
+
+.fx-festive-sheen-half {
+    flex: 0 0 50%;
+    height: 100%;
+    background:
+        linear-gradient(112deg, transparent 8%, rgba(255, 240, 200, 0.16) 16%, rgba(255, 210, 232, 0.22) 20%, transparent 28%),
+        linear-gradient(112deg, transparent 58%, rgba(255, 232, 175, 0.14) 65%, rgba(255, 255, 255, 0.2) 69%, transparent 77%);
+}
+
+.fx-stardust-track {
+    position: absolute;
+    inset: 0 auto 0 0;
+    display: flex;
+    width: 200%;
+    will-change: transform;
+}
+
+.fx-stardust-half {
+    position: relative;
+    flex: 0 0 50%;
+    height: 100%;
+}
+
+.fx-bokeh {
+    position: absolute;
+    border-radius: 50%;
+    transform: translate(-50%, -50%);
+    filter: blur(4px);
+    opacity: 0.32;
+    background: #ffd98a;
+    will-change: transform, opacity;
+}
+
+.fx-bokeh[data-tone="rose"] {
+    background: #ff9ec9;
+}
+
+.fx-bokeh[data-tone="lilac"] {
+    background: #e5c6ff;
+}
+
+.fx-star {
+    position: absolute;
+    transform: translate(-50%, -50%);
+    background: #ffe8a3;
+    clip-path: polygon(50% 0%, 62% 38%, 100% 50%, 62% 62%, 50% 100%, 38% 62%, 0% 50%, 38% 38%);
+    filter: drop-shadow(0 0 4px rgba(255, 224, 150, 0.72));
+    opacity: 0.75;
+    will-change: transform, opacity;
+}
+
+.fx-star[data-tone="rose"] {
+    background: #ffcce3;
+    filter: drop-shadow(0 0 4px rgba(255, 160, 205, 0.7));
+}
+
+.fx-star[data-tone="ice"] {
+    background: #e0f2fe;
+    filter: drop-shadow(0 0 4px rgba(186, 230, 253, 0.65));
+}
+
+.fx-star[data-tone="lilac"] {
+    background: #f3e8ff;
+    filter: drop-shadow(0 0 4px rgba(216, 180, 254, 0.7));
+}
+
+/* ==========================================================================
+   3. 更新（update）— 量子光束 · Quantum Cyber Beams & Matrix
+   ========================================================================== */
+.fx-cyber-grid {
+    position: absolute;
+    inset: 0 -24px 0 -24px;
+    background-image:
+        linear-gradient(to right, rgba(167, 243, 208, 0.14) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(167, 243, 208, 0.12) 1px, transparent 1px);
+    background-size: 24px 24px;
+    -webkit-mask-image: radial-gradient(90% 130% at 50% 50%, transparent 18%, rgba(0, 0, 0, 0.72) 62%, #000 100%);
+    mask-image: radial-gradient(90% 130% at 50% 50%, transparent 18%, rgba(0, 0, 0, 0.72) 62%, #000 100%);
+    will-change: transform;
+}
+
+.fx-cyber-beams {
+    position: absolute;
+    inset: -12% auto -12% 0;
+    display: flex;
+    width: 200%;
+    will-change: transform;
+}
+
+.fx-cyber-beams-half {
+    flex: 0 0 50%;
+    height: 100%;
+    background:
+        linear-gradient(114deg, transparent 6%, rgba(94, 234, 212, 0.12) 12%, rgba(192, 246, 230, 0.26) 15%, transparent 21%),
+        linear-gradient(114deg, transparent 40%, rgba(45, 212, 191, 0.14) 45%, rgba(153, 246, 228, 0.24) 48%, transparent 54%),
+        linear-gradient(114deg, transparent 74%, rgba(110, 231, 183, 0.11) 79%, rgba(209, 250, 229, 0.22) 82%, transparent 88%);
+}
+
+.fx-cyber-pulse {
+    position: absolute;
+    left: 0;
+    display: flex;
+    width: 200%;
+    height: 1.5px;
+    will-change: transform;
+}
+
+.fx-cyber-pulse-top {
+    top: 0;
+}
+
+.fx-cyber-pulse-bottom {
+    bottom: 0;
+}
+
+.fx-cyber-pulse-half {
+    flex: 0 0 50%;
+    height: 100%;
+    background: linear-gradient(
+        90deg,
+        transparent 0%,
+        rgba(94, 234, 212, 0.25) 14%,
+        rgba(209, 250, 229, 0.92) 22%,
+        rgba(94, 234, 212, 0.2) 30%,
+        transparent 44%,
+        rgba(153, 246, 228, 0.45) 72%,
+        transparent 88%
+    );
+}
+
+/* ==========================================================================
+   4. 警告（warning）— 琥珀警戒 · Precision Telemetry & Radar Scan
+   ========================================================================== */
+.fx-hazard-rail {
+    position: absolute;
+    left: -23px;
+    width: calc(100% + 46px);
+    height: 3px;
+    background-image: repeating-linear-gradient(
+        -45deg,
+        rgba(255, 224, 167, 0.56) 0px,
+        rgba(255, 224, 167, 0.56) 8px,
+        transparent 8px,
+        transparent 16px
+    );
+    opacity: 0.72;
+    will-change: transform;
+}
+
+.fx-hazard-top {
+    top: 0;
+}
+
+.fx-hazard-bottom {
+    bottom: 0;
+}
+
+.fx-radar-sweep {
+    position: absolute;
+    inset: -10% auto -10% 0;
+    display: flex;
+    width: 200%;
+    will-change: transform;
+}
+
+.fx-radar-half {
+    flex: 0 0 50%;
+    height: 100%;
+    background:
+        linear-gradient(102deg, transparent 10%, rgba(251, 191, 36, 0.14) 22%, rgba(255, 224, 167, 0.24) 26%, transparent 34%),
+        linear-gradient(102deg, transparent 62%, rgba(245, 158, 11, 0.14) 72%, rgba(255, 237, 213, 0.22) 76%, transparent 84%);
+}
+
+.fx-sonar-cluster {
+    position: absolute;
+    top: 50%;
     width: 0;
     height: 0;
-    transform: scale(var(--burst-scale)) rotate(-6deg);
 }
 
-[data-side="end"] .banner-effect-firework {
-    transform: scale(var(--burst-scale)) rotate(12deg);
+.fx-sonar-left {
+    left: 14%;
 }
 
-.banner-effect-firework[data-small] {
-    --burst-scale: 0.68;
-    --burst-delay: calc(var(--scene-delay) + 570ms);
-    top: 38%;
-    left: var(--second-burst-x);
+.fx-sonar-right {
+    right: 14%;
 }
 
-[data-banner-type="notice"] .banner-effect-firework[data-small] {
-    --burst-delay: calc(var(--scene-delay) + 80ms);
-    top: 52%;
-    left: var(--first-burst-x);
-}
-
-.banner-effect-core {
+.fx-sonar-ring {
     position: absolute;
-    inset: -23px;
-    width: 46px;
-    height: 46px;
-    background: radial-gradient(circle, var(--banner-signal) 1%, color-mix(in srgb, var(--banner-signal) 28%, transparent) 13%, transparent 65%);
+    width: 96px;
+    height: 96px;
+    border: 1.5px solid rgba(255, 224, 167, 0.52);
     border-radius: 50%;
-    opacity: 0.18;
+    transform: translate(-50%, -50%) scale(0.18);
+    opacity: 0;
+    will-change: transform, opacity;
 }
 
-.banner-effect-ray {
-    --ray-tint: var(--banner-signal);
-    position: absolute;
-    width: var(--ray-distance);
-    height: 2px;
-    transform: rotate(var(--ray-angle));
-    transform-origin: left center;
-}
-
-[data-banner-type="activity"] .banner-effect-ray[data-tone="gold"] {
-    --ray-tint: var(--palette-banner-warning-signal);
-}
-[data-banner-type="activity"] .banner-effect-ray[data-tone="rose"] {
-    --ray-tint: var(--palette-banner-activity-signal);
-}
-[data-banner-type="activity"] .banner-effect-ray[data-tone="ice"] {
-    --ray-tint: var(--palette-banner-update-signal);
-}
-[data-banner-type="activity"] .banner-effect-ray[data-tone="lilac"] {
-    --ray-tint: var(--palette-banner-notice-signal);
-}
-
-.banner-effect-ray::before,
-.banner-effect-ray::after {
-    position: absolute;
-    top: 0;
-    content: "";
-}
-
-.banner-effect-ray::before {
-    left: 9%;
-    width: 76%;
-    height: 2px;
-    border-radius: 99px;
-    background: linear-gradient(90deg, transparent, var(--ray-tint));
-    opacity: 0.28;
-    transform-origin: left center;
-}
-
-.banner-effect-ray::after {
-    left: 0;
-    width: 3px;
-    height: 3px;
-    border-radius: 50%;
-    background: var(--ray-tint);
-    box-shadow: 0 0 7px var(--ray-tint);
-    opacity: 0.38;
-    transform: translateX(calc(var(--ray-distance) * 0.78));
-}
-
+/* ==========================================================================
+   无缝循环动画调度（前台 + 后台预览统一无限流畅循环，hover 不中断）
+   ========================================================================== */
 @media (prefers-reduced-motion: no-preference) {
-    .banner-announcement {
-        --effect-play-state: running;
-        --effect-repeat: infinite;
+    /* notice: 星河极光 */
+    .fx-aurora-ribbon {
+        animation: fx-marquee-left 16s linear infinite;
+    }
+    .fx-aurora-orb-a {
+        animation: fx-orb-drift-a 11s ease-in-out -3s infinite alternate;
+    }
+    .fx-aurora-orb-b {
+        animation: fx-orb-drift-b 15s ease-in-out -6s infinite alternate;
+    }
+    .fx-aurora-edge {
+        animation: fx-marquee-left 8s linear infinite;
+    }
+    [data-banner-type="notice"] .banner-announcement-icon {
+        animation: fx-icon-aura 4s ease-in-out infinite alternate;
     }
 
-    .banner-announcement:hover,
-    .banner-announcement:focus-within {
-        --effect-play-state: paused;
+    /* activity: 流光霓虹 + 星尘 */
+    .fx-festive-mesh {
+        animation: fx-marquee-left 12s linear infinite;
+    }
+    .fx-festive-sheen {
+        animation: fx-marquee-left 9s linear -2s infinite;
+    }
+    .fx-stardust-track {
+        animation: fx-marquee-left 18s linear -4s infinite;
+    }
+    .fx-bokeh {
+        animation: fx-bokeh-float 4.6s ease-in-out var(--fx-delay, 0s) infinite alternate;
+    }
+    .fx-star {
+        animation: fx-star-twinkle var(--fx-dur, 3s) ease-in-out var(--fx-delay, 0s) infinite alternate;
+    }
+    [data-banner-type="activity"] .banner-announcement-icon {
+        animation: fx-icon-festive 3.2s ease-in-out infinite alternate;
     }
 
-    .banner-announcement[data-banner-preview] {
-        --effect-repeat: 1;
-        --effect-play-state: running;
+    /* update: 量子光束 + 矩阵网格 */
+    .fx-cyber-grid {
+        animation: fx-grid-glide 2.8s linear infinite;
+    }
+    .fx-cyber-beams {
+        animation: fx-marquee-left 10s linear -1.5s infinite;
+    }
+    .fx-cyber-pulse-top {
+        animation: fx-marquee-left 6s linear -1s infinite;
+    }
+    .fx-cyber-pulse-bottom {
+        animation: fx-marquee-right 8.5s linear -3s infinite;
+    }
+    [data-banner-type="update"] .banner-announcement-icon svg {
+        animation: fx-icon-hover 3s ease-in-out infinite alternate;
     }
 
-    .banner-effect-core,
-    .banner-effect-ray::before,
-    .banner-effect-ray::after {
-        animation-duration: var(--scene-duration);
-        animation-timing-function: ease-out;
-        animation-delay: calc(var(--burst-delay) + var(--ray-delay, 0ms));
-        animation-iteration-count: var(--effect-repeat);
-        animation-fill-mode: both;
-        animation-play-state: var(--effect-play-state);
+    /* warning: 琥珀警戒 + 雷达声呐 */
+    .fx-hazard-top {
+        animation: fx-stripe-slide 1.8s linear infinite;
     }
-
-    .banner-effect-core {
-        animation-name: banner-firework-core;
+    .fx-hazard-bottom {
+        animation: fx-stripe-slide-rev 1.8s linear infinite;
     }
-    .banner-effect-ray::before {
-        animation-name: banner-firework-tail;
+    .fx-radar-sweep {
+        animation: fx-marquee-left 9s linear -2.5s infinite;
     }
-    .banner-effect-ray::after {
-        animation-name: banner-firework-spark;
+    .fx-sonar-ring {
+        animation: fx-sonar-expand 3.6s ease-out infinite;
     }
-
-    .banner-effect-lines i {
-        animation: banner-effect-trail var(--scene-duration) ease-out calc(var(--scene-delay) + var(--line-index) * 110ms) var(--effect-repeat) both;
-        animation-play-state: var(--effect-play-state);
+    .fx-sonar-ring.is-delayed {
+        animation-delay: -1.8s;
     }
-
-    [data-banner-type="warning"] .banner-effect-lines i {
-        animation-name: banner-effect-chevron;
+    [data-banner-type="warning"] .banner-announcement-icon {
+        animation: fx-icon-beacon 2.4s ease-in-out infinite alternate;
     }
 }
 
-@keyframes banner-firework-core {
-    0%,
-    4% {
-        opacity: 0.14;
-        transform: scale(0.32);
+/* ==========================================================================
+   Keyframes — 全部严格满足首尾无缝衔接或对称谐振
+   ========================================================================== */
+@keyframes fx-marquee-left {
+    from {
+        transform: translate3d(0, 0, 0);
     }
-    8% {
-        opacity: 1;
-        transform: scale(1.15);
-    }
-    24%,
-    100% {
-        opacity: 0.18;
-        transform: scale(1);
+    to {
+        transform: translate3d(-50%, 0, 0);
     }
 }
 
-@keyframes banner-firework-tail {
-    0%,
-    4% {
-        opacity: 0.14;
-        transform: scaleX(0.18);
+@keyframes fx-marquee-right {
+    from {
+        transform: translate3d(-50%, 0, 0);
     }
-    9% {
-        opacity: 1;
-        transform: scaleX(1);
+    to {
+        transform: translate3d(0, 0, 0);
     }
-    15% {
-        opacity: 0.68;
-        transform: translateX(9px) scaleX(0.8);
+}
+
+@keyframes fx-grid-glide {
+    from {
+        transform: translate3d(0, 0, 0);
     }
-    26%,
-    100% {
+    to {
+        transform: translate3d(24px, 0, 0);
+    }
+}
+
+/* 16px repeating -45deg stripe -> horizontal repeat period = 16 * sqrt(2) = 22.6274px */
+@keyframes fx-stripe-slide {
+    from {
+        transform: translate3d(0, 0, 0);
+    }
+    to {
+        transform: translate3d(22.6274px, 0, 0);
+    }
+}
+
+@keyframes fx-stripe-slide-rev {
+    from {
+        transform: translate3d(22.6274px, 0, 0);
+    }
+    to {
+        transform: translate3d(0, 0, 0);
+    }
+}
+
+@keyframes fx-orb-drift-a {
+    from {
+        opacity: 0.34;
+        transform: translate3d(-24px, -4px, 0) scale(0.92);
+    }
+    to {
+        opacity: 0.62;
+        transform: translate3d(42px, 10px, 0) scale(1.12);
+    }
+}
+
+@keyframes fx-orb-drift-b {
+    from {
+        opacity: 0.3;
+        transform: translate3d(22px, 6px, 0) scale(1.08);
+    }
+    to {
+        opacity: 0.56;
+        transform: translate3d(-44px, -8px, 0) scale(0.9);
+    }
+}
+
+@keyframes fx-bokeh-float {
+    from {
+        opacity: 0.22;
+        transform: translate(-50%, -50%) translate3d(0, 4px, 0) scale(0.88);
+    }
+    to {
+        opacity: 0.52;
+        transform: translate(-50%, -50%) translate3d(0, -5px, 0) scale(1.18);
+    }
+}
+
+@keyframes fx-star-twinkle {
+    from {
         opacity: 0.28;
-        transform: scaleX(1);
+        transform: translate(-50%, -50%) rotate(0deg) scale(0.66);
+    }
+    to {
+        opacity: 0.96;
+        transform: translate(-50%, -50%) rotate(28deg) scale(1.14);
     }
 }
 
-@keyframes banner-firework-spark {
-    0%,
-    4% {
-        opacity: 0.28;
-        transform: translateX(4px) scale(0.5);
+@keyframes fx-sonar-expand {
+    0% {
+        opacity: 0;
+        transform: translate(-50%, -50%) scale(0.16);
     }
-    9% {
-        opacity: 1;
-        transform: translateX(var(--ray-distance)) scale(1.16);
+    20% {
+        opacity: 0.58;
     }
-    18% {
-        opacity: 0.76;
-        transform: translateX(calc(var(--ray-distance) + 13px)) scale(0.8);
-    }
-    27%,
     100% {
-        opacity: 0.38;
-        transform: translateX(calc(var(--ray-distance) * 0.78));
+        opacity: 0;
+        transform: translate(-50%, -50%) scale(1.18);
     }
 }
 
-@keyframes banner-effect-trail {
-    0%,
-    29%,
-    100% {
-        opacity: 0.7;
-        transform: translateX(-7%) rotate(var(--line-tilt));
+@keyframes fx-icon-aura {
+    from {
+        box-shadow:
+            inset 0 0 0 1px color-mix(in srgb, var(--banner-signal) 28%, transparent),
+            0 0 0 0 rgba(165, 180, 252, 0.14);
     }
-    13% {
-        opacity: 1;
-        transform: translateX(11%) rotate(var(--line-tilt));
-    }
-}
-
-@keyframes banner-effect-chevron {
-    0%,
-    28%,
-    100% {
-        opacity: 0.41;
-        transform: translateX(-9px) skewX(-18deg) rotate(7deg);
-    }
-    12% {
-        opacity: 0.93;
-        transform: translateX(10px) skewX(-18deg) rotate(7deg);
+    to {
+        box-shadow:
+            inset 0 0 0 1px color-mix(in srgb, var(--banner-signal) 58%, transparent),
+            0 0 12px 1px rgba(165, 180, 252, 0.44);
     }
 }
 
-@container (max-width: 1000px) {
-    .banner-side-effects[data-side="end"] {
-        inset-inline-end: 0;
+@keyframes fx-icon-festive {
+    from {
+        transform: scale(0.95);
+        box-shadow:
+            inset 0 0 0 1px rgba(255, 217, 138, 0.3),
+            0 0 0 0 rgba(255, 122, 182, 0.18);
     }
-    .banner-effect-firework {
-        --burst-scale: 0.8;
+    to {
+        transform: scale(1.06);
+        box-shadow:
+            inset 0 0 0 1px rgba(255, 217, 138, 0.68),
+            0 0 12px 1px rgba(255, 160, 205, 0.48);
     }
-    .banner-effect-firework[data-small] {
-        --burst-scale: 0.56;
+}
+
+@keyframes fx-icon-hover {
+    from {
+        transform: translate3d(-0.6px, 0.8px, 0);
+    }
+    to {
+        transform: translate3d(0.8px, -1.2px, 0);
+    }
+}
+
+@keyframes fx-icon-beacon {
+    from {
+        box-shadow:
+            inset 0 0 0 1px rgba(255, 224, 167, 0.28),
+            0 0 0 0 rgba(255, 179, 71, 0.16);
+    }
+    to {
+        box-shadow:
+            inset 0 0 0 1px rgba(255, 224, 167, 0.72),
+            0 0 12px 1px rgba(255, 179, 71, 0.52);
     }
 }
 
 @container (max-width: 560px) {
-    .banner-side-effects,
-    .banner-side-effects[data-side="end"] {
-        grid-area: auto;
-        width: 42px;
-        opacity: 0.55;
+    .fx-sonar-left {
+        left: 8%;
     }
-    .banner-side-effects[data-side="start"] {
-        inset-inline-end: auto;
+    .fx-sonar-right {
+        right: 8%;
     }
-    .banner-side-effects[data-side="end"] {
-        inset-inline-start: auto;
-    }
-    .banner-effect-firework {
-        --burst-scale: 0.58;
-    }
-    .banner-effect-firework[data-small] {
-        --burst-scale: 0.45;
+    .fx-sonar-ring {
+        width: 68px;
+        height: 68px;
     }
 }

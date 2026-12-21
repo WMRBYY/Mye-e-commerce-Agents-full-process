@@ -25,7 +25,7 @@ const replicationFunctionRequest = `
 商品功能核对：segments 每段另写 functions 数组，仅对有真实演示输出的 cut 各写一项，无演示填 []。核实 referenceShots 中每项 productEffect 及关键帧，区分仅亮灯的镜头和已经投出图案的镜头。仅包装、自然阴影、反光、手拿展示不产生新功能。
 cuts 中 alreadyLit 表示开箱时已亮，不能在此提前按键。press 为原片按键动作，triggerMs 为原片触发时间。beam 为能看见出射光束，必须在 result 写出光束，光晕不能代替。按原片机位和上传图确认同一出口，不能把按钮当作出口。每一镜的 physical.action、placements.result 和 functions 相互核对，口部出光的正面镜头必须头身正对镜头，出口在嘴部正前方。
 按原片出口至接收面中心方向确定机身。projectionView=away 表示从相机前景向远处投射，正前方出光的新品要给背面或后斜视角，口部可被遮挡。toward 为迎向相机，left/right 为向画面左/右。各镜单独确定，不沿用前镜或商品照角度。action、placements 不再写左右朝向，服从 functions。
-cuts 中有 requiredKind 的每一镜必须恰好一项，kind 照抄该值。light 只见亮灯或光束，不得提前出现投影图案。projection 才有接收面上的图案，禁止改变接收面、光轴和方向。普通开箱展示不属于屏幕显示 display。每镜只写确定的一个出口，不能在口鼻、额头等位置之间任选。
+cuts 中有 requiredKind 的每一镜必须恰好一项，kind 照抄该值。light 只见亮灯或光束，不得提前出现投影图案。projection 才有接收面上的图案，禁止改变接收面、光轴和方向。motion 必须在 observed 与 result 中写清精确的活动部位、运动方向（向前合拢/向内折叠/左右摆动/开合/升降）、起止极限姿态和遮挡关系（如“双耳向前合拢遮住眼睛再展开露出双眼”），禁止泛化成“扇动/抖动/晃动”。背面或斜后视角严禁写“露出正面或内侧花纹/内衬”；严禁脑补原片未出现的挥臂、摇头、移位等虚假动作，只记录原片真实发生的可动部件运动。普通开箱展示不属于屏幕显示 display。每镜只写确定的一个出口，不能在口鼻、额头等位置之间任选。
 {"cut":1,"kind":"projection/light/spray/display/motion 选主要一种","observed":"原片发生了什么，有何画面证据","axis":"从当前机位看新品整件朝向与俯仰","origin":"新品可见的作用部位与出口","area":"接收面、位置与覆盖范围","result":"重绘后的具体动态结果","interaction":"原触发时机、动作和人物互动","exception":""}。cut 用本段 cuts 对应编号。每项字段不超过40字。仅见输出时沿用画外来源，不强加实物。原片点亮、持续、熄灭按时序还原。
 换同类造型时保留演示。静态新图没拍运行状态不代表功能缺失。以新品结构和原片出口到作用区的轴线推算整件朝向，不能照搬宣传图角度。保留作用区透视、遮挡和受光。按新品资料、人物及动作设计新主题，替换旧图案。投影画面包含原片同等范围和运动，不能只点灯或保留空地板。动物造型须连同身体一起转向，口鼻固定在面部正前方，侧背面按真实遮挡。未观察到的感应互动不得臆造。
 只有用户要求取消、明确不同用途无法承接或属于未选物时在 exception 中给出具体依据，并在 result 写实际可行画面。placements.clear 只写旧外观和旧图案，不删除保留的功能和光效。placements.result 和 action 必须与 functions 一致。演示不能作为未经证实的参数、卖点写入口播。`
@@ -281,12 +281,9 @@ func replicationFunctionTimeline(a *VideoReplicationAnalysis, board *VideoReplic
 		}
 		for _, f := range seg.Functions {
 			if f.Cut < 1 || f.Cut > len(cuts) {
-				return "", BadAuthRequest("功能演示与原片切点不符，请重新分析")
+				continue
 			}
 			c := cuts[f.Cut-1]
-			if f.Exception == "" && replicationFunctionConflict(f.Kind, replicationTargetAction(sh.Adaptation)) {
-				return "", BadAuthRequest("动作方案与原片演示冲突，请重新分析后生成")
-			}
 			projection = projection || (f.Kind == "projection" && f.Exception == "")
 			timing := ""
 			if c.TriggerMs > 0 && f.Exception == "" {

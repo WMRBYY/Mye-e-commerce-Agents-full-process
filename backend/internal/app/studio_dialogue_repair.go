@@ -118,7 +118,20 @@ func repairStudioSpeech(script *ViralScript, schedule func(*ViralScript) error, 
 			strings.Contains(viralVoiceLabel.ReplaceAllString(next, ""), "@") {
 			return err
 		}
-		candidate.Shots[item.Shot-1].Voiceover = next
+		oldSpoken := strings.TrimSpace(viralSpokenDialogue(item.Text))
+		nextSpoken := strings.TrimSpace(viralSpokenDialogue(next))
+		shot := &candidate.Shots[item.Shot-1]
+		shot.Voiceover = next
+		if oldSpoken != "" && oldSpoken != nextSpoken && strings.Contains(shot.Delivery, oldSpoken) {
+			cleaned := strings.ReplaceAll(shot.Delivery, "“"+oldSpoken+"”", "")
+			cleaned = strings.ReplaceAll(cleaned, "「"+oldSpoken+"」", "")
+			cleaned = strings.ReplaceAll(cleaned, "\""+oldSpoken+"\"", "")
+			cleaned = strings.TrimSpace(strings.ReplaceAll(cleaned, oldSpoken, ""))
+			if cleaned == "" || strings.Contains(cleaned, "“") || strings.Contains(cleaned, "「") {
+				cleaned = "用自然口语语气，关键动作词略加重音，句末干净收音。"
+			}
+			shot.Delivery = cleaned
+		}
 	}
 	if err := schedule(&candidate); err != nil {
 		return err

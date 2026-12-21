@@ -43,8 +43,8 @@ func TestNezhaSeedance30sCreatePollAndResult(t *testing.T) {
 	if err != nil || created.TaskID != "img_42" || created.Status != StatusPending {
 		t.Fatalf("created = %#v, err = %v", created, err)
 	}
-	completed, err := adapter.ParsePoll(context.Background(), PollContext{TaskID: "img_42"}, []byte(`{"id":"img_42","status":"succeeded","data":[{"url":"https://img.nezhagate-com.relay.example.invalid/i/result.mp4"}],"usage":{"clips":1}}`))
-	if err != nil || completed.Status != StatusSucceeded || completed.Result == nil || len(completed.Result.Videos) != 1 || completed.Result.Videos[0].URL != "https://img.nezhagate-com.relay.example.invalid/i/result.mp4" || !completed.Result.Videos[0].Ephemeral {
+	completed, err := adapter.ParsePoll(context.Background(), PollContext{TaskID: "img_42"}, []byte(`{"id":"img_42","status":"succeeded","data":[{"url":"https://img.nezhagate.com/i/result.mp4"}],"usage":{"clips":1}}`))
+	if err != nil || completed.Status != StatusSucceeded || completed.Result == nil || len(completed.Result.Videos) != 1 || completed.Result.Videos[0].URL != "https://img.nezhagate.com/i/result.mp4" || !completed.Result.Videos[0].Ephemeral {
 		t.Fatalf("completed = %#v, err = %v", completed, err)
 	}
 	failed, err := adapter.ParsePoll(context.Background(), PollContext{TaskID: "img_42"}, []byte(`{"id":"img_42","status":"failed","error":{"code":"content_policy","message":"rejected"}}`))
@@ -72,9 +72,7 @@ func TestNezhaSeedance30sRejectsUnsupportedInputs(t *testing.T) {
 		func(r *GenerationRequest) { r.Resolution = "1080P" },
 		func(r *GenerationRequest) { r.AspectRatio = "21:9" },
 		func(r *GenerationRequest) { r.Images = make([]MediaReference, 10) },
-		func(r *GenerationRequest) {
-			r.Images = []MediaReference{{URL: "https://example.com/first.png", Role: "first_frame"}}
-		},
+		func(r *GenerationRequest) { r.Images = []MediaReference{{URL: "https://example.com/first.png", Role: "first_frame"}} },
 		func(r *GenerationRequest) { r.Videos = []MediaReference{{URL: "https://example.com/video.mp4"}} },
 		func(r *GenerationRequest) { r.Audios = []MediaReference{{URL: "https://example.com/audio.mp3"}} },
 		func(r *GenerationRequest) { r.Output.Count = 2 },

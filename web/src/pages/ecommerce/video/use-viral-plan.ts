@@ -3,6 +3,7 @@ import { App } from "antd";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { logicalModelIDForConfig, modelDisplayName, modelOptionName, resolveModelChannel } from "@/stores/use-config-store";
 import { useUserStore } from "@/stores/use-user-store";
+import { findBestVoiceBindingVideoModel } from "./voice-binding-model";
 import {
     addVideoReplicationAsset,
     analyzeVideoReplication,
@@ -14,10 +15,50 @@ import {
     listVideoReplicationProjects,
     type VideoReplicationProject,
 } from "@/services/api/video-replication";
-import { deleteViralScriptBatch, saveViralScript, saveViralStory, type ViralStudioStory, type ViralStoryText, type ViralGenerateInput, type ViralInsight, type ViralPlanOptions, type ViralScript, type ViralStudioAssetSelection } from "@/services/api/viral-plan";
+import {
+    confirmViralStory,
+    createCustomViralOpening,
+    deleteViralScriptBatch,
+    generateViralOpenings,
+    generateViralStoryFromOpening,
+    optimizeViralStory,
+    repairViralStorySegments,
+    reviewViralStory,
+    rewriteViralOpeningCandidate,
+    saveViralScript,
+    saveViralStory,
+    selectViralOpening,
+    updateViralOpeningCandidate,
+    type ViralGenerateInput,
+    type ViralInsight,
+    type ViralOpeningCustomInput,
+    type ViralOpeningEditInput,
+    type ViralPlanOptions,
+    type ViralScript,
+    type ViralStoryCreativeSettings,
+    type ViralStoryOptimizeAction,
+    type ViralStoryText,
+    type ViralStudioAssetSelection,
+    type ViralStudioStory,
+} from "@/services/api/viral-plan";
 import { submitViralVideo } from "./viral-submission";
 import { durationValues } from "./replication-strategy";
-import { DEFAULT_VIRAL_OPTIONS, EMPTY_INSIGHT, normalizeViralAnalysis, normalizeViralInsight, normalizeViralOptions, normalizeViralProductEntryPace, planViralSegments, viralPreviewSegments, viralMaterialLimit, viralOptionsKey, viralCreativeKey, viralStudioChoicesKey } from "./viral-plan-model";
+import {
+    DEFAULT_VIRAL_OPTIONS,
+    EMPTY_INSIGHT,
+    normalizeViralAnalysis,
+    normalizeViralCreativeSettings,
+    normalizeViralInsight,
+    normalizeViralOptions,
+    normalizeViralProductEntryPace,
+    planViralSegments,
+    viralCreativeKey,
+    viralCreativeSettingsMatch,
+    viralMaterialLimit,
+    viralOptionsKey,
+    viralPreviewSegments,
+    viralStudioChoicesKey,
+} from "./viral-plan-model";
 import type { EcommerceVideoState } from "./use-ecommerce-video";
 
 export function useViralPlan(state: EcommerceVideoState, lockModel = false) {
@@ -31,6 +72,10 @@ export function useViralPlan(state: EcommerceVideoState, lockModel = false) {
     const [seconds, setSeconds] = useState(15);
     const [busy, setBusy] = useState(false);
     const [submittingStage, setSubmittingStage] = useState<"recognize" | "story" | "script" | null>(null);
+    const [openingBusy, setOpeningBusy] = useState<"generate" | "refresh" | "custom" | null>(null);
+    const [rewritingOpeningId, setRewritingOpeningId] = useState("");
+    const [storyActionBusy, setStoryActionBusy] = useState<"generate" | "optimize" | "review" | "repair" | "confirm" | null>(null);
+    const actionSeq = useRef(0);
     const [error, setError] = useState("");
     const [hydrating, setHydrating] = useState(true);
     const [selectedId, setSelectedId] = useState("");
@@ -45,8 +90,8 @@ export function useViralPlan(state: EcommerceVideoState, lockModel = false) {
     const limit = viralMaterialLimit(state.profile);
     const productImages = state.images.filter((i) => i.slot === "viral-product");
     const studioMedia = [...(project?.parameters.viral?.studioAssets || []), ...(options.studioAssets || [])];
-    const studioImageIds = new Set(studioMedia.flatMap((item) => item.imageId ? [item.imageId] : []));
-    const studioAudioIds = new Set(studioMedia.flatMap((item) => item.audioId ? [item.audioId] : []));
+    const studioImageIds = new Set(studioMedia.flatMap((item) => (item.imageId ? [item.imageId] : [])));
+    const studioAudioIds = new Set(studioMedia.flatMap((item) => (item.audioId ? [item.audioId] : [])));
     const planningReferences = state.images.filter((i) => i.slot === "viral-reference" && !studioImageIds.has(i.resourceId));
     const images = [...productImages, ...planningReferences];
     const voices = state.images.filter((i) => i.category === "voice_audio" && !studioAudioIds.has(i.resourceId));
@@ -64,29 +109,35 @@ export function useViralPlan(state: EcommerceVideoState, lockModel = false) {
         });
     }, []);
     const audioCapability = state.profile?.generateAudio;
-    const generateAudio = audioCapability?.supported === false
-        ? audioCapability.default
-        : state.canGenerateAudio && (state.audioLocked ? state.buildParameters().generateAudio : state.audio !== "mute");
-    const storyReady = Boolean(story && story.id === options.studioStoryId && story.seconds === seconds &&
-        story.supplement === options.supplement.trim() && (story.platform || "") === (options.platform || "") &&
-        story.language === options.language && story.displayOnly === options.displayOnly && story.generateAudio === generateAudio && story.webSearch === Boolean(options.webSearch) &&
+    const generateAudio = audioCapability?.supported === false ? audioCapability.default : state.canGenerateAudio && (state.audioLocked ? state.buildParameters().generateAudio : state.audio !== "mute");
+    const storyReviewPassed = story?.review ? story.review.passed : true;
+    const storyMatchesSettings = Boolean(
+        story &&
+        story.id === options.studioStoryId &&
+        story.seconds === seconds &&
+        (story.format || "") === (options.format || "") &&
+        (story.dramaStyle || "") === (options.dramaStyle || "") &&
+        story.supplement === options.supplement.trim() &&
+        (story.platform || "") === (options.platform || "") &&
+        story.language === options.language &&
+        story.displayOnly === options.displayOnly &&
+        story.webSearch === Boolean(options.webSearch) &&
         viralStudioChoicesKey(story.choices) === viralStudioChoicesKey(options.studioChoices) &&
         normalizeViralProductEntryPace(story.productEntryPace) === normalizeViralProductEntryPace(options.productEntryPace) &&
+        viralCreativeSettingsMatch(story.creativeSettings, options.creativeSettings, options.productEntryPace) &&
         viralCreativeKey(story.confirmedAnswers || {}) === viralCreativeKey(options.answers || {}) &&
-        viralCreativeKey(story.confirmedInsight ? normalizeViralInsight(story.confirmedInsight) : undefined) ===
-            viralCreativeKey(options.insight ? normalizeViralInsight(options.insight) : undefined));
-    const studioAssets = options.studioFlow && !options.format && story && story.id === options.studioStoryId ? options.studioAssets || [] : [];
+        viralCreativeKey(story.confirmedInsight ? normalizeViralInsight(story.confirmedInsight) : undefined) === viralCreativeKey(options.insight ? normalizeViralInsight(options.insight) : undefined),
+    );
+    const storyReady = Boolean(storyMatchesSettings && storyReviewPassed);
+    const studioAssets = options.studioFlow && story && story.id === options.studioStoryId ? options.studioAssets || [] : [];
     const studioImages = [...images.map((image) => image.resourceId), ...studioAssets.map((asset) => asset.imageId)].filter(Boolean);
     const studioVoices = [...voices.map((voice) => voice.resourceId), ...studioAssets.filter((asset) => !asset.audioPreviewOnly).map((asset) => asset.audioId)].filter(Boolean);
     const studioAssetPending = studioAssets.some((asset) => asset.imagePending || (asset.audioPending && !asset.audioPreviewOnly));
-    const studioAssetIssue = !studioAssets.length ? ""
+    const studioAssetIssue = !studioAssets.length
+        ? ""
         : new Set(studioImages).size !== studioImages.length || new Set(studioVoices).size !== studioVoices.length
           ? "请移除重复的图片或声音"
-          : studioImages.length > limit
-            ? `当前模型最多支持 ${limit} 张参考图，请移除 ${studioImages.length - limit} 张图片或切换模型`
-            : studioVoices.length > maxAudios
-              ? `当前模型最多支持 ${maxAudios} 段参考声音，请移除 ${studioVoices.length - maxAudios} 段声音或切换模型`
-              : "";
+          : "";
     const analysisDigest = project?.analysis?.mediaDigest;
     const batches = useMemo(() => {
         const saved = analysis?.batches || [];
@@ -99,25 +150,25 @@ export function useViralPlan(state: EcommerceVideoState, lockModel = false) {
     // Model adaptation uses the saved script through the deterministic prepare API.
     // Product, material and creative-direction changes still require fresh analysis.
     const modelLockIssue = "";
-    const assetReferences = (items?: ViralStudioAssetSelection[]) => JSON.stringify((items || [])
-        .map((item) => [item.id, item.imageId || "", item.audioPreviewOnly ? "" : item.audioId || ""])
-        .filter(([, imageId, audioId]) => imageId || audioId)
-        .sort(([a], [b]) => a.localeCompare(b)));
+    const assetReferences = (items?: ViralStudioAssetSelection[]) =>
+        JSON.stringify(
+            (items || [])
+                .map((item) => [item.id, item.imageId || "", item.audioPreviewOnly ? "" : item.audioId || ""])
+                .filter(([, imageId, audioId]) => imageId || audioId)
+                .sort(([a], [b]) => a.localeCompare(b)),
+        );
     const scriptModelIssue = (() => {
         if (studioAssetIssue) return studioAssetIssue;
         if (studioAssetPending) return "请等待剧情资产生成完成";
         if (!selectedBatch) return "";
         const inputs = selectedBatch.inputs;
-        if (options.studioFlow && !options.format &&
-            (!storyReady || inputs?.studioStoryId !== options.studioStoryId ||
-                assetReferences(inputs?.studioAssets) !== assetReferences(options.studioAssets))) {
+        if (options.studioFlow && (!storyReady || inputs?.studioStoryId !== options.studioStoryId || assetReferences(inputs?.studioAssets) !== assetReferences(options.studioAssets))) {
             return "请按当前剧情生成分镜";
         }
         if ((inputs?.format || "") !== (options.format || "") || (inputs?.dramaStyle || "") !== (options.dramaStyle || "")) {
             return "创作类型或剧情风格已变化，请重新分析并生成脚本";
         }
-        if (viralCreativeKey(inputs?.creativeBrief) !== viralCreativeKey(options.creativeBrief || analysis?.creativeBrief) ||
-            (inputs?.conflictResolution || "") !== (options.conflictResolution || "")) {
+        if (viralCreativeKey(inputs?.creativeBrief) !== viralCreativeKey(options.creativeBrief || analysis?.creativeBrief) || (inputs?.conflictResolution || "") !== (options.conflictResolution || "")) {
             return "创作方向已变化，请重新生成脚本";
         }
         return "";
@@ -128,6 +179,32 @@ export function useViralPlan(state: EcommerceVideoState, lockModel = false) {
         if (modelLocked || model === state.selectedModel) return;
         state.setModel(model);
         setError("");
+    };
+    const bestVoiceModel = useMemo(() => findBestVoiceBindingVideoModel(state), [state.config, state.systemModel]);
+    const switchToVoiceBindingModel = (storyId?: string) => {
+        if (!bestVoiceModel || modelLocked) return null;
+        if (state.selectedModel !== bestVoiceModel.model) {
+            state.setModel(bestVoiceModel.model);
+            setError("");
+        }
+        const targetStoryId = storyId || options.studioStoryId;
+        if (targetStoryId && options.studioAssets?.length) {
+            let slots = Math.max(0, bestVoiceModel.maxAudios - voices.length);
+            const nextAssets = options.studioAssets.map((item) => {
+                if (!item.audioId) return item;
+                if (!item.audioPreviewOnly) {
+                    if (slots > 0) slots--;
+                    return item;
+                }
+                if (slots > 0) {
+                    slots--;
+                    return { ...item, audioPreviewOnly: undefined };
+                }
+                return item;
+            });
+            setOptions((cur) => ({ ...cur, studioAssets: nextAssets }));
+        }
+        return bestVoiceModel;
     };
     const fingerprint = JSON.stringify([
         images
@@ -157,7 +234,7 @@ export function useViralPlan(state: EcommerceVideoState, lockModel = false) {
         (analysis.format ?? (options.mode ? "" : project?.parameters.viral?.format) ?? "") === (options.format || "") &&
         (analysis.dramaStyle || "") === (options.dramaStyle || "") &&
         (options.format !== "drama-commerce" || (analysis.productName || "") === state.productName.trim()) &&
-        (!options.studioFlow || Boolean(options.format) || analysis.studioChoices === undefined || viralStudioChoicesKey(analysis.studioChoices) === viralStudioChoicesKey(options.studioChoices)) &&
+        (!options.studioFlow || analysis.studioChoices === undefined || viralStudioChoicesKey(analysis.studioChoices) === viralStudioChoicesKey(options.studioChoices)) &&
         samePlanningImages &&
         readyImages.length === images.length &&
         recognizedImagesMatch &&
@@ -245,9 +322,11 @@ export function useViralPlan(state: EcommerceVideoState, lockModel = false) {
             if (!cached || serverActive) restoreMaterials.current(p);
             const restoredOptions = !serverActive && cached ? cached.options : normalizeViralOptions(p.parameters.viral);
             const savedStory = p.analysis?.viral?.studioStory;
-            if (!serverActive && p.status === "analyzed" && currentStage === "story" && savedStory && restoredOptions.studioStoryId !== savedStory.id) {
+            if (!serverActive && p.status === "analyzed" && savedStory && !restoredOptions.studioStoryId) {
                 restoredOptions.studioStoryId = savedStory.id;
-                restoredOptions.studioAssets = [];
+            }
+            if (!restoredOptions.creativeSettings && p.analysis?.viral?.creativeSettings) {
+                restoredOptions.creativeSettings = normalizeViralCreativeSettings(p.analysis.viral.creativeSettings, restoredOptions.productEntryPace);
             }
             if (p.status === "analyzed" && currentStage === "recognize" && !p.parameters.viral?.confirmed && restoredOptions.conflictResolution === undefined) {
                 setOptions({ ...restoredOptions, conflictResolution: p.analysis?.viral?.suggestedConflictResolution });
@@ -543,7 +622,7 @@ export function useViralPlan(state: EcommerceVideoState, lockModel = false) {
                 descriptions: runStage === "recognize" ? {} : options.descriptions,
                 answers: runStage === "recognize" ? undefined : (overrides.answers ?? options.answers),
             };
-            if (!viral.studioFlow || viral.format) {
+            if (!viral.studioFlow) {
                 viral.studioFlow = undefined;
                 viral.studioChoices = undefined;
                 viral.studioAssets = undefined;
@@ -575,7 +654,6 @@ export function useViralPlan(state: EcommerceVideoState, lockModel = false) {
             } else if (viral.studioFlow) {
                 viral.bindings = viral.bindings.filter((binding) => !studioAudioIds.has(binding.audioResourceId));
             }
-            if (viral.mode === "studio") viral.textOverlays = viral.subtitles;
             const params = {
                 ...modelParams(),
                 targetSeconds: seconds,
@@ -687,8 +765,349 @@ export function useViralPlan(state: EcommerceVideoState, lockModel = false) {
             message.error(e instanceof Error ? e.message : "移除失败");
         }
     };
+    const patchCreativeSettings = (next: Partial<ViralStoryCreativeSettings>) => {
+        setOptions((current) => {
+            const merged = normalizeViralCreativeSettings({ ...(current.creativeSettings || analysis?.creativeSettings), ...next }, current.productEntryPace);
+            const nextPace = merged.productEntryMode === "auto" ? undefined : merged.productEntryMode;
+            return {
+                ...current,
+                creativeSettings: merged,
+                productEntryPace: nextPace,
+            };
+        });
+    };
+
+    const syncDraftParametersBeforeStudioCall = async (overrideSettings?: ViralStoryCreativeSettings) => {
+        if (!project) throw new Error("请先完成商品识别");
+        const resolvedSettings = normalizeViralCreativeSettings(overrideSettings || options.creativeSettings || analysis?.creativeSettings, options.productEntryPace);
+        const nextPace = resolvedSettings.productEntryMode === "auto" ? undefined : resolvedSettings.productEntryMode;
+        const nextViral: ViralPlanOptions = {
+            ...options,
+            mode: "studio",
+            studioFlow: state.workspace === "script" ? true : options.studioFlow,
+            creativeSettings: resolvedSettings,
+            productEntryPace: nextPace,
+            confirmed: true,
+        };
+        const updated = await updateVideoReplicationProject(project.id, {
+            parameters: {
+                ...project.parameters,
+                ...modelParams(),
+                targetSeconds: seconds,
+                shotSeconds: allowedSeconds,
+                generateAudio,
+                maxReferenceImages: limit,
+                maxReferenceAudios: maxAudios,
+                viral: nextViral,
+            },
+        });
+        remember(updated);
+        return { updated, resolvedSettings };
+    };
+
+    const generateOpenings = async (refresh = false, customSettings?: ViralStoryCreativeSettings) => {
+        if (!project || lock.current || running || !fresh || missing) return false;
+        lock.current = true;
+        const seq = ++actionSeq.current;
+        setBusy(true);
+        setOpeningBusy(refresh ? "refresh" : "generate");
+        setError("");
+        try {
+            const { resolvedSettings } = await syncDraftParametersBeforeStudioCall(customSettings);
+            const saved = await generateViralOpenings(project.id, {
+                creativeSettings: resolvedSettings,
+                targetSeconds: seconds,
+                refresh,
+            });
+            if (seq === actionSeq.current && activeProject.current === project.id && userRef.current === user) {
+                remember(saved);
+                setOptions((cur) => ({ ...cur, creativeSettings: resolvedSettings, productEntryPace: resolvedSettings.productEntryMode === "auto" ? undefined : resolvedSettings.productEntryMode }));
+            }
+            return true;
+        } catch (e) {
+            if (seq === actionSeq.current) setError(e instanceof Error ? e.message : "黄金三秒生成失败，请重试");
+            return false;
+        } finally {
+            if (seq === actionSeq.current) {
+                setOpeningBusy(null);
+                setBusy(false);
+            }
+            lock.current = false;
+        }
+    };
+
+    const rewriteOpening = async (openingId: string, reason?: string) => {
+        if (!project || lock.current || running || !fresh || !openingId) return false;
+        lock.current = true;
+        const seq = ++actionSeq.current;
+        setBusy(true);
+        setRewritingOpeningId(openingId);
+        setError("");
+        try {
+            const resolvedSettings = normalizeViralCreativeSettings(options.creativeSettings || analysis?.creativeSettings, options.productEntryPace);
+            const saved = await rewriteViralOpeningCandidate(project.id, openingId, {
+                creativeSettings: resolvedSettings,
+                targetSeconds: seconds,
+                reason,
+            });
+            if (seq === actionSeq.current && activeProject.current === project.id && userRef.current === user) {
+                remember(saved);
+            }
+            return true;
+        } catch (e) {
+            if (seq === actionSeq.current) setError(e instanceof Error ? e.message : "单独重写未完成，其余方案已保留");
+            return false;
+        } finally {
+            if (seq === actionSeq.current) {
+                setRewritingOpeningId("");
+                setBusy(false);
+            }
+            lock.current = false;
+        }
+    };
+
+    const createCustomOpening = async (input: Omit<ViralOpeningCustomInput, "creativeSettings" | "targetSeconds">) => {
+        if (!project || lock.current || running || !fresh) return false;
+        lock.current = true;
+        const seq = ++actionSeq.current;
+        setBusy(true);
+        setOpeningBusy("custom");
+        setError("");
+        try {
+            const { resolvedSettings } = await syncDraftParametersBeforeStudioCall();
+            const saved = await createCustomViralOpening(project.id, {
+                ...input,
+                creativeSettings: resolvedSettings,
+                targetSeconds: seconds,
+            });
+            if (seq === actionSeq.current && activeProject.current === project.id && userRef.current === user) {
+                remember(saved);
+            }
+            return true;
+        } catch (e) {
+            if (seq === actionSeq.current) setError(e instanceof Error ? e.message : "自定义开场创建失败");
+            return false;
+        } finally {
+            if (seq === actionSeq.current) {
+                setOpeningBusy(null);
+                setBusy(false);
+            }
+            lock.current = false;
+        }
+    };
+
+    const editOpening = async (openingId: string, input: ViralOpeningEditInput) => {
+        if (!project || lock.current || running) return false;
+        lock.current = true;
+        setBusy(true);
+        setError("");
+        try {
+            const saved = await updateViralOpeningCandidate(project.id, openingId, input);
+            if (activeProject.current === project.id && userRef.current === user) {
+                remember(saved);
+                message.success("开场修改已保存");
+            }
+            return true;
+        } catch (e) {
+            setError(e instanceof Error ? e.message : "开场保存失败");
+            return false;
+        } finally {
+            setBusy(false);
+            lock.current = false;
+        }
+    };
+
+    const chooseOpening = async (openingId: string, version?: number) => {
+        if (!project || lock.current || running || !openingId) return false;
+        lock.current = true;
+        setBusy(true);
+        setError("");
+        try {
+            const saved = await selectViralOpening(project.id, openingId, version);
+            if (activeProject.current === project.id && userRef.current === user) {
+                remember(saved);
+                const restoredSettings = saved.analysis?.viral?.creativeSettings;
+                if (restoredSettings) {
+                    const norm = normalizeViralCreativeSettings(restoredSettings, options.productEntryPace);
+                    setOptions((cur) => ({ ...cur, creativeSettings: norm, productEntryPace: norm.productEntryMode === "auto" ? undefined : norm.productEntryMode }));
+                }
+            }
+            return true;
+        } catch (e) {
+            setError(e instanceof Error ? e.message : "选择黄金三秒失败");
+            return false;
+        } finally {
+            setBusy(false);
+            lock.current = false;
+        }
+    };
+
+    const generateStoryFromOpening = async (openingId?: string, webSearchOverride?: boolean) => {
+        if (!project || lock.current || running || !fresh || missing || studioAssetPending) return false;
+        const targetOpening = openingId || analysis?.selectedOpeningId;
+        if (!targetOpening) {
+            setError("请先选择一个黄金三秒开场方案");
+            return false;
+        }
+        lock.current = true;
+        const seq = ++actionSeq.current;
+        setBusy(true);
+        setStoryActionBusy("generate");
+        setError("");
+        try {
+            const { resolvedSettings } = await syncDraftParametersBeforeStudioCall();
+            const saved = await generateViralStoryFromOpening(project.id, {
+                openingId: targetOpening,
+                creativeSettings: resolvedSettings,
+                targetSeconds: seconds,
+                ...(webSearchOverride !== undefined ? { webSearch: webSearchOverride } : {}),
+            });
+            if (seq === actionSeq.current && activeProject.current === project.id && userRef.current === user) {
+                remember(saved);
+                const newStory = saved.analysis?.viral?.studioStory;
+                if (newStory) {
+                    setOptions((cur) => ({
+                        ...cur,
+                        studioFlow: true,
+                        studioStoryId: newStory.id,
+                        studioAssets: [],
+                        creativeSettings: resolvedSettings,
+                        productEntryPace: resolvedSettings.productEntryMode === "auto" ? undefined : resolvedSettings.productEntryMode,
+                        ...(webSearchOverride !== undefined ? { webSearch: webSearchOverride } : {}),
+                    }));
+                }
+            }
+            return true;
+        } catch (e) {
+            if (seq === actionSeq.current) setError(e instanceof Error ? e.message : "完整剧情生成未完成，请重试");
+            return false;
+        } finally {
+            if (seq === actionSeq.current) {
+                setStoryActionBusy(null);
+                setBusy(false);
+            }
+            lock.current = false;
+        }
+    };
+
+    const optimizeStory = async (action: ViralStoryOptimizeAction, instruction?: string) => {
+        if (!project || lock.current || running || !fresh || missing || studioAssetPending) return false;
+        lock.current = true;
+        const seq = ++actionSeq.current;
+        setBusy(true);
+        setStoryActionBusy("optimize");
+        setError("");
+        try {
+            const { resolvedSettings } = await syncDraftParametersBeforeStudioCall();
+            const saved = await optimizeViralStory(project.id, {
+                action,
+                instruction: instruction?.trim() || undefined,
+                creativeSettings: resolvedSettings,
+            });
+            if (seq === actionSeq.current && activeProject.current === project.id && userRef.current === user) {
+                remember(saved);
+                const newStory = saved.analysis?.viral?.studioStory;
+                if (newStory) {
+                    setOptions((cur) => ({
+                        ...cur,
+                        studioStoryId: newStory.id,
+                        studioAssets: [],
+                        creativeSettings: resolvedSettings,
+                    }));
+                }
+            }
+            return true;
+        } catch (e) {
+            if (seq === actionSeq.current) setError(e instanceof Error ? e.message : "剧情优化未完成，原剧情已保留");
+            return false;
+        } finally {
+            if (seq === actionSeq.current) {
+                setStoryActionBusy(null);
+                setBusy(false);
+            }
+            lock.current = false;
+        }
+    };
+
+    const reviewStory = async () => {
+        if (!project || lock.current || running) return false;
+        lock.current = true;
+        const seq = ++actionSeq.current;
+        setBusy(true);
+        setStoryActionBusy("review");
+        setError("");
+        try {
+            const saved = await reviewViralStory(project.id);
+            if (seq === actionSeq.current && activeProject.current === project.id && userRef.current === user) {
+                remember(saved);
+                if (saved.analysis?.viral?.scriptReview?.passed) {
+                    message.success("剧情审核通过");
+                }
+            }
+            return true;
+        } catch (e) {
+            if (seq === actionSeq.current) setError(e instanceof Error ? e.message : "重新审核未完成");
+            return false;
+        } finally {
+            if (seq === actionSeq.current) {
+                setStoryActionBusy(null);
+                setBusy(false);
+            }
+            lock.current = false;
+        }
+    };
+
+    const repairStorySegments = async (segmentIndices?: number[], instruction?: string) => {
+        if (!project || lock.current || running) return false;
+        lock.current = true;
+        const seq = ++actionSeq.current;
+        setBusy(true);
+        setStoryActionBusy("repair");
+        setError("");
+        try {
+            const saved = await repairViralStorySegments(project.id, { segmentIndices, instruction });
+            if (seq === actionSeq.current && activeProject.current === project.id && userRef.current === user) {
+                remember(saved);
+                message.success("已完成问题片段局部修复");
+            }
+            return true;
+        } catch (e) {
+            if (seq === actionSeq.current) setError(e instanceof Error ? e.message : "局部修复未完成，原剧情已保留");
+            return false;
+        } finally {
+            if (seq === actionSeq.current) {
+                setStoryActionBusy(null);
+                setBusy(false);
+            }
+            lock.current = false;
+        }
+    };
+
+    const confirmStory = async () => {
+        if (!project || !story || lock.current || running) return false;
+        lock.current = true;
+        setBusy(true);
+        setStoryActionBusy("confirm");
+        setError("");
+        try {
+            const saved = await confirmViralStory(project.id, story.id);
+            if (activeProject.current === project.id && userRef.current === user) {
+                remember(saved);
+                setOptions((cur) => ({ ...cur, studioStoryId: story.id }));
+            }
+            return true;
+        } catch (e) {
+            setError(e instanceof Error ? e.message : "剧情确认失败");
+            return false;
+        } finally {
+            setStoryActionBusy(null);
+            setBusy(false);
+            lock.current = false;
+        }
+    };
+
     const saveStory = async (original: ViralStudioStory, text: ViralStoryText) => {
-        if (!project || !storyReady || original.id !== story?.id || planningImagesChanged) throw new Error("剧情或素材已变化，请重新打开草稿");
+        if (!project || !story || !storyMatchesSettings || original.id !== story?.id || planningImagesChanged) throw new Error("剧情或素材已变化，请重新打开草稿");
         const saved = await saveViralStory(project.id, original, text);
         if (activeProject.current !== project.id || userRef.current !== user) return false;
         remember(saved);
@@ -745,6 +1164,13 @@ export function useViralPlan(state: EcommerceVideoState, lockModel = false) {
                 maxReferenceImages: limit,
                 maxReferenceAudios: maxAudios,
                 generateAudio,
+                subtitles: Boolean(options.subtitles) && !options.displayOnly,
+                subtitleStyle: options.subtitleStyle,
+                subtitleFont: options.subtitleFont,
+                textOverlays: Boolean(options.textOverlays),
+                bgmMode: options.bgmMode,
+                bgmResourceId: options.bgmMode === "custom" ? options.bgmResourceId || undefined : undefined,
+                aiDisclaimer: Boolean(options.aiDisclaimer),
             });
             if (userRef.current !== user) return null;
             state.addProject(created);
@@ -823,6 +1249,8 @@ export function useViralPlan(state: EcommerceVideoState, lockModel = false) {
         max,
         limit,
         maxAudios,
+        bestVoiceModel,
+        switchToVoiceBindingModel,
         allowedSeconds,
         modelLocked,
         modelLockIssue,
@@ -847,7 +1275,22 @@ export function useViralPlan(state: EcommerceVideoState, lockModel = false) {
         scriptRunning,
         story,
         storyReady,
+        storyMatchesSettings,
         storyRunning,
+        openingBusy,
+        rewritingOpeningId,
+        storyActionBusy,
+        patchCreativeSettings,
+        generateOpenings,
+        rewriteOpening,
+        createCustomOpening,
+        editOpening,
+        chooseOpening,
+        generateStoryFromOpening,
+        optimizeStory,
+        reviewStory,
+        repairStorySegments,
+        confirmStory,
         updateStudioAsset,
         studioAssetIssue,
         studioAssetPending,

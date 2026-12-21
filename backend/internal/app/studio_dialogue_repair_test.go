@@ -38,7 +38,7 @@ func TestStudioSpeechOverflowToGeneration(t *testing.T) {
 	if err := repairStudioSpeech(&script, fit, rewrite); err != nil {
 		t.Fatal(err)
 	}
-	if script.Shots[5].End != 15 || script.Shots[6] != original[6] || !viralTimelineMatches(script.Shots, 30) {
+	if script.Shots[5].End != 15 || !reflect.DeepEqual(script.Shots[6], original[6]) || !viralTimelineMatches(script.Shots, 30) {
 		t.Fatal(script.Shots)
 	}
 	for i, s := range script.Shots {

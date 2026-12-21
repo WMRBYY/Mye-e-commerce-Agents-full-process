@@ -60,6 +60,8 @@ type CreationDetail struct {
 type creationTaskPreparation struct {
 	Order              *model.BillingOrder
 	ReferenceTextLayer *referenceTextContract
+	SubmissionID       string
+	SubmissionHash     string
 	// Server-only preflight before the new ecommerce project exists.
 	Ecommerce bool
 }

@@ -1,0 +1,430 @@
+/* 后台「营销工作台配置」页面（/admin/marketing-workbench）
+   全宽双栏舒展布局：消除最大宽度封顶造成的右侧留白，阶段模型卡片采用上下两段式大空间排布 */
+
+[data-admin-root] .mwa-page,
+[data-admin-root] .admin-page-frame-scrollable > .mwa-page {
+    width: 100%;
+    max-width: none;
+    padding-bottom: 40px;
+}
+
+[data-admin-root] .mwa-section {
+    border: 1px solid var(--admin-card-border);
+}
+
+[data-admin-root] .mwa-section .admin-settings-section-summary,
+[data-admin-root] .mwa-section .admin-settings-section-content,
+[data-admin-root] .mwa-section .admin-settings-section-footer {
+    background: var(--admin-layer-1);
+}
+
+[data-admin-root] .mwa-save-state {
+    color: var(--admin-text-muted);
+    font-size: 12px;
+}
+
+[data-admin-root] .mwa-save-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+}
+
+/* 顶部四项核心运行指标全宽均分 */
+[data-admin-root] .mwa-stats-grid {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 16px;
+    width: 100%;
+}
+
+@media (max-width: 1080px) {
+    [data-admin-root] .mwa-stats-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+}
+
+@media (max-width: 560px) {
+    [data-admin-root] .mwa-stats-grid {
+        grid-template-columns: minmax(0, 1fr);
+    }
+}
+
+/* 上线检查与功能开关：桌面端 2x2 全宽网格，信息舒展不拉长 */
+[data-admin-root] .mwa-readiness-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+    margin: 0;
+    padding: 18px 20px;
+    list-style: none;
+}
+
+@media (max-width: 1200px) {
+    [data-admin-root] .mwa-readiness-grid {
+        grid-template-columns: minmax(0, 1fr);
+    }
+}
+
+[data-admin-root] .mwa-readiness-item {
+    display: grid;
+    grid-template-columns: 36px minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 14px;
+    padding: 15px 18px;
+    border: 1px solid var(--admin-card-border);
+    border-radius: var(--admin-radius);
+    background: var(--admin-layer-2);
+}
+
+[data-admin-root] .mwa-readiness-icon {
+    display: grid;
+    place-items: center;
+    width: 36px;
+    height: 36px;
+    border-radius: var(--admin-radius);
+    background: var(--admin-layer-1);
+    border: 1px solid var(--admin-divider);
+    color: var(--admin-text-secondary);
+}
+
+[data-admin-root] .mwa-readiness-copy {
+    display: grid;
+    gap: 3px;
+    min-width: 0;
+}
+
+[data-admin-root] .mwa-readiness-copy strong {
+    color: var(--admin-text-primary);
+    font-size: 13px;
+    font-weight: 600;
+}
+
+[data-admin-root] .mwa-readiness-copy span {
+    color: var(--admin-text-muted);
+    font-size: 12px;
+    line-height: 1.55;
+}
+
+[data-admin-root] .mwa-inline-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+}
+
+@media (max-width: 720px) {
+    [data-admin-root] .mwa-readiness-item {
+        grid-template-columns: 36px minmax(0, 1fr);
+    }
+    [data-admin-root] .mwa-readiness-item > .mwa-inline-actions {
+        grid-column: 2;
+        justify-self: start;
+    }
+}
+
+/* 核心双栏工作区：宽屏下左「文本 API 设置」、右「封面图片大模型配置」并排铺满全屏且底边齐平 */
+[data-admin-root] .mwa-main-columns {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 16px;
+    width: 100%;
+    align-items: stretch;
+}
+
+@media (min-width: 1400px) {
+    [data-admin-root] .mwa-main-columns {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+}
+
+[data-admin-root] .mwa-col {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+}
+
+[data-admin-root] .mwa-col > .mwa-section {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+}
+
+[data-admin-root] .mwa-col > .mwa-section > .admin-settings-section-content {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+}
+
+[data-admin-root] .mwa-col > .mwa-section .admin-settings-section-footer {
+    margin-top: auto;
+    padding: 14px 20px;
+}
+
+[data-admin-root] .mwa-body {
+    flex: 1;
+    display: grid;
+    align-content: start;
+    gap: 18px;
+    padding: 18px 20px;
+}
+
+[data-admin-root] .mwa-source-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px 16px;
+    padding-bottom: 14px;
+    border-bottom: 1px solid var(--admin-divider);
+}
+
+[data-admin-root] .mwa-source-hint {
+    color: var(--admin-text-muted);
+    font-size: 12px;
+    line-height: 1.5;
+}
+
+/* 阶段模型卡片：上下两段式排布（上方完整标题说明+思考档位，下方双列大宽度主/备模型选择器） */
+[data-admin-root] .mwa-stage-list {
+    display: grid;
+    gap: 14px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+[data-admin-root] .mwa-stage-card {
+    display: grid;
+    gap: 14px;
+    padding: 16px 18px;
+    border: 1px solid var(--admin-card-border);
+    border-radius: var(--admin-radius);
+    background: var(--admin-layer-2);
+}
+
+[data-admin-root] .mwa-stage-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px 16px;
+}
+
+[data-admin-root] .mwa-stage-title-group {
+    display: grid;
+    grid-template-columns: 26px minmax(0, 1fr);
+    align-items: start;
+    gap: 10px;
+    flex: 1 1 320px;
+    min-width: 0;
+}
+
+[data-admin-root] .mwa-stage-index {
+    display: grid;
+    place-items: center;
+    width: 24px;
+    height: 24px;
+    margin-top: 1px;
+    border-radius: 999px;
+    background: var(--admin-accent);
+    color: var(--admin-accent-fg);
+    font-size: 12px;
+    font-weight: 600;
+}
+
+[data-admin-root] .mwa-stage-label {
+    display: grid;
+    gap: 3px;
+    min-width: 0;
+}
+
+[data-admin-root] .mwa-stage-label strong {
+    color: var(--admin-text-primary);
+    font-size: 13.5px;
+    font-weight: 600;
+}
+
+[data-admin-root] .mwa-stage-label small {
+    color: var(--admin-text-muted);
+    font-size: 12px;
+    line-height: 1.55;
+}
+
+[data-admin-root] .mwa-stage-extra {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-shrink: 0;
+}
+
+[data-admin-root] .mwa-stage-extra-label {
+    color: var(--admin-text-secondary);
+    font-size: 12px;
+    font-weight: 500;
+    white-space: nowrap;
+}
+
+[data-admin-root] .mwa-stage-pickers {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 14px;
+}
+
+@media (max-width: 780px) {
+    [data-admin-root] .mwa-stage-pickers {
+        grid-template-columns: minmax(0, 1fr);
+    }
+}
+
+[data-admin-root] .mwa-picker-field {
+    display: grid;
+    gap: 6px;
+    min-width: 0;
+}
+
+[data-admin-root] .mwa-picker-field-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    min-height: 20px;
+    gap: 8px;
+}
+
+[data-admin-root] .mwa-picker-field-label {
+    color: var(--admin-text-secondary);
+    font-size: 12px;
+    font-weight: 500;
+}
+
+[data-admin-root] .mwa-picker-clear {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    padding: 0 4px;
+    border: 0;
+    background: transparent;
+    color: var(--admin-text-muted);
+    font-size: 12px;
+    cursor: pointer;
+    transition: color 0.15s ease;
+}
+
+[data-admin-root] .mwa-picker-clear:hover {
+    color: var(--admin-text-primary);
+}
+
+/* 表单双列网格 */
+[data-admin-root] .mwa-form-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px 18px;
+}
+
+@media (max-width: 780px) {
+    [data-admin-root] .mwa-form-grid {
+        grid-template-columns: minmax(0, 1fr);
+    }
+}
+
+[data-admin-root] .mwa-field {
+    display: grid;
+    gap: 6px;
+    min-width: 0;
+}
+
+[data-admin-root] .mwa-field.is-full {
+    grid-column: 1 / -1;
+}
+
+[data-admin-root] .mwa-field-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+
+[data-admin-root] .mwa-field-label {
+    color: var(--admin-text-primary);
+    font-size: 12px;
+    font-weight: 600;
+}
+
+[data-admin-root] .mwa-field-hint {
+    color: var(--admin-text-muted);
+    font-size: 11.5px;
+    line-height: 1.55;
+}
+
+[data-admin-root] .mwa-switch-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    padding: 14px 16px;
+    border: 1px solid var(--admin-card-border);
+    border-radius: var(--admin-radius);
+    background: var(--admin-layer-2);
+}
+
+[data-admin-root] .mwa-switch-row > div {
+    display: grid;
+    gap: 3px;
+    min-width: 0;
+}
+
+[data-admin-root] .mwa-switch-row strong {
+    color: var(--admin-text-primary);
+    font-size: 13px;
+    font-weight: 600;
+}
+
+[data-admin-root] .mwa-switch-row span {
+    color: var(--admin-text-muted);
+    font-size: 12px;
+    line-height: 1.5;
+}
+
+/* 分发平台开放控制：全宽自适应多列网格（宽屏自动 5~6 列铺满） */
+[data-admin-root] .mwa-platforms-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+    gap: 12px;
+    padding: 18px 20px;
+}
+
+[data-admin-root] .mwa-platform-card {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 14px 16px;
+    border: 1px solid var(--admin-card-border);
+    border-radius: var(--admin-radius);
+    background: var(--admin-layer-2);
+}
+
+[data-admin-root] .mwa-platform-card.is-disabled {
+    opacity: 0.62;
+}
+
+[data-admin-root] .mwa-platform-meta {
+    display: grid;
+    gap: 4px;
+    min-width: 0;
+}
+
+[data-admin-root] .mwa-platform-title {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--admin-text-primary);
+    font-size: 13px;
+    font-weight: 600;
+}
+
+[data-admin-root] .mwa-platform-sub {
+    color: var(--admin-text-muted);
+    font-size: 11.5px;
+    line-height: 1.45;
+}

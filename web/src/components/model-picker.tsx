@@ -123,9 +123,23 @@ export function ModelPicker({
         let groups: ModelPickerGroup[] | undefined;
         return () => (groups ??= groupModelsForPicker(config, options));
     }, [config, options]);
-    const optionGroups = open ? getOptionGroups() : [];
+    const optionGroups = open || inline ? getOptionGroups() : [];
     const storedCurrent = value?.trim() || "";
     const [activeGroupKey, setActiveGroupKey] = useState<string | null>(() => (inline ? (optionGroups.find((group) => group.models.some((item) => item.models.includes(storedCurrent)))?.key ?? null) : null));
+    const inlineGroupSynced = useRef(optionGroups.length > 0);
+    useEffect(() => {
+        if (!inline || !optionGroups.length) return;
+        if (!inlineGroupSynced.current) {
+            inlineGroupSynced.current = true;
+            setActiveGroupKey(optionGroups.find((group) => group.models.some((item) => item.models.includes(storedCurrent)))?.key ?? null);
+            return;
+        }
+        setActiveGroupKey((previous) =>
+            previous !== null && !optionGroups.some((group) => group.key === previous)
+                ? (optionGroups.find((group) => group.models.some((item) => item.models.includes(storedCurrent)))?.key ?? null)
+                : previous,
+        );
+    }, [inline, optionGroups, storedCurrent]);
     // 参数档位会在选中模型后由调用方归一到其能力配置，不能因为旧模型留下的参数而禁止切换。
     const selectionRequirements = requirements ? { ...requirements, videoSeconds: undefined, imageSize: undefined, options: undefined } : undefined;
     const resolvedCurrent = isDirectSystemModel(config, storedCurrent) ? storedCurrent : resolveCompatibleModel(config, storedCurrent, selectionRequirements) || storedCurrent;

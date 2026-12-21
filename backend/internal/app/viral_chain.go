@@ -177,7 +177,11 @@ func (s *Service) submitViralChain(project *model.VideoReplicationProject, plan 
 		return 0, "", nil
 	}
 	shot := material.storyboard.Shots[step.index]
-	target := viralTarget{shotID: shot.ID, prompt: shot.Prompt, seconds: shot.DurationSec, index: step.index, tail: step.prev}
+	var tail *model.VideoReplicationShotRun
+	if step.prev != nil && (step.index == 0 || shot.ChainFromPrev) {
+		tail = step.prev
+	}
+	target := viralTarget{shotID: shot.ID, prompt: shot.Prompt, seconds: shot.DurationSec, index: step.index, tail: tail, allowRefVideo: shot.AllowRefVideo, chainFromPrev: shot.ChainFromPrev, storyboardShot: shot}
 	ok, failure, err := s.submitViralTarget(project, plan, material, target, key, traceID)
 	if ok {
 		return 1, failure, err

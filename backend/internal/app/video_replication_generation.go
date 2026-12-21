@@ -170,7 +170,7 @@ func (s *Service) submitVideoReplication(project *model.VideoReplicationProject,
 	if !s.applyVideoReplicationModelLimits(userID, &params) && fixedReplicationDuration(params) {
 		return 0, "", replicationDurationError(params.TargetSeconds)
 	}
-	if err := validateVideoReplicationTaskCount(params, plan.TaskCount); err != nil {
+	if err := validateVideoReplicationTaskCount(effectiveReplicationParamsForBoard(params, storyboard), plan.TaskCount); err != nil {
 		return 0, "", err
 	}
 	if err := videoReplicationValidateNativeSubtitles(plan, *storyboard, params); err != nil {
@@ -310,33 +310,42 @@ func (s *Service) submitVideoReplication(project *model.VideoReplicationProject,
 			if _, done := succeeded[shot.ID]; (done && !regenerate) || active[shot.ID] {
 				continue
 			}
-			shotPrompt := videoReplicationShotPrompt(project.VideoType, params, shot, "", references)
+			adaptedSubs := storyboard.SubtitlesAdapted || storyboard.VoiceAdapted
+			cleanBoard := *storyboard
+			cleanBoard.Changes = stripAdaptedSubtitleSceneEdits(cleanBoard.Changes, adaptedSubs)
+			cleanShot := shot
+			cleanShot.SceneEdits = stripAdaptedSubtitleSceneEdits(cleanShot.SceneEdits, adaptedSubs)
+			cleanShot.Prompt = normalizeReplicationSegmentTimes(cleanShot.Prompt, cleanShot.SourceStartMs, cleanShot.SourceEndMs)
+			cleanShot.ProductSource = normalizeReplicationSegmentTimes(cleanShot.ProductSource, cleanShot.SourceStartMs, cleanShot.SourceEndMs)
+			cleanShot.Adaptation = normalizeReplicationSegmentTimes(cleanShot.Adaptation, cleanShot.SourceStartMs, cleanShot.SourceEndMs)
+			shotPrompt := videoReplicationShotPrompt(project.VideoType, params, cleanShot, "", references)
 			// 逐段生成同样逐个点名本段要换的画面元素，并全片清除用户要求换掉的原元素。
-			if clauses := videoReplicationSceneEditClauses(shot.SceneEdits, "参考画面"); len(clauses) > 0 {
+			if clauses := videoReplicationSceneEditClauses(cleanShot.SceneEdits, "参考画面"); len(clauses) > 0 {
 				shotPrompt = "本段画面逐项改：" + strings.Join(clauses, "；") + "。\n" + shotPrompt
 			}
-			if rule := videoReplicationBannedRule(storyboard.Banned, "画面"); rule != "" {
+			if rule := videoReplicationBannedRule(cleanBoard.Banned, "画面"); rule != "" {
 				shotPrompt = rule + "\n" + shotPrompt
 			}
 			if videoReplicationHasTarget(project.VideoType, VideoReplicationTypeProduct) && len(references) > 0 {
 				// 逐段生成同样按存在感约束商品大小，并排除商品图里的布景，免得每段都变成商品图的翻拍。
-				if rule := videoReplicationPresenceRule(normalizeVideoReplicationPresence(shot.ProductPresence), "参考视频"); rule != "" {
+				if rule := videoReplicationPresenceRule(normalizeVideoReplicationPresence(cleanShot.ProductPresence), "参考视频"); rule != "" {
 					shotPrompt += "\n" + rule
 				}
-				shotPrompt += "\n" + videoReplicationReferenceOnlyRule("商品参考图", *storyboard)
+				shotPrompt += "\n" + videoReplicationReferenceOnlyRule("商品参考图", cleanBoard)
 			}
-			target := videoReplicationTarget{shotID: shot.ID, index: index, seconds: snapVideoReplicationSeconds(shot.DurationSec, params.ShotSeconds), prompt: videoReplicationWithUserDirectiveWithin(videoReplicationPromptBudgetFor(params).clip(shotPrompt), brief, storyboard.Changes, videoReplicationPromptBudgetFor(params))}
+			target := videoReplicationTarget{shotID: shot.ID, index: index, seconds: snapVideoReplicationSeconds(shot.DurationSec, params.ShotSeconds), prompt: videoReplicationWithUserDirectiveWithin(videoReplicationPromptBudgetFor(params).clip(shotPrompt), brief, cleanBoard.Changes, videoReplicationPromptBudgetFor(params))}
 			if videoReplicationEditMode(params) && shot.SourceEndMs > shot.SourceStartMs {
 				// 原片编辑：不再按文字重画场景，以原视频片段为底片只替换目标。
 				// 带上清单里新元素的参考图（排在替换素材后面，编号不打乱）。
-				target.references = videoReplicationWithElements(references, storyboard.Elements, shot, params.MaxReferenceImages)
+				target.references = videoReplicationWithElements(references, cleanBoard.Elements, cleanShot, params.MaxReferenceImages)
+				target.references = videoReplicationWithProductAnchor(target.references, cleanShot, params.MaxReferenceImages)
 				if err := videoReplicationValidateProductLockReferences(project.VideoType, params, assets, target.references); err != nil {
 					return 0, "", err
 				}
-				target.prompt = videoReplicationPromptBudgetFor(params).without(negative).clip(videoReplicationEditPrompt(project.VideoType, params, shot, *storyboard, brief, target.references))
+				target.prompt = videoReplicationPromptBudgetFor(params).without(negative).clip(videoReplicationEditPrompt(project.VideoType, params, cleanShot, cleanBoard, brief, target.references))
 				target.sourceStartMs, target.sourceEndMs = shot.SourceStartMs, shot.SourceEndMs
-				if len(videoReplicationTargets(project.VideoType)) > 0 && params.ViralSource == "" && strings.TrimSpace(shot.Prompt) != "" {
-					target.editedTimeline = "替换后画面（按以下时间顺序逐镜执行，主体以替换素材和指定范围为准，台词只取声音指令）：" + strings.TrimSpace(shot.Prompt)
+				if len(videoReplicationTargets(project.VideoType)) > 0 && params.ViralSource == "" && strings.TrimSpace(cleanShot.Prompt) != "" {
+					target.editedTimeline = "替换后画面（按以下时间顺序逐镜执行，主体以替换素材和指定范围为准，台词只取声音指令）：" + strings.TrimSpace(cleanShot.Prompt)
 				}
 			}
 			if chain && index > 0 {
@@ -357,7 +366,9 @@ func (s *Service) submitVideoReplication(project *model.VideoReplicationProject,
 		return 0, "", nil
 	}
 	analysis := videoReplicationSavedAnalysis(project)
-	if err:=checkReplicationPhysicalSubmission(project,params,storyboard,assets);err!=nil{return 0,"",err}
+	if err := checkReplicationPhysicalSubmission(project, params, storyboard, assets); err != nil {
+		return 0, "", err
+	}
 	if videoReplicationHasTarget(project.VideoType, VideoReplicationTypeProduct) && replacementRequired(project.VideoType, params) {
 		if err := replicationFunctionPlanConflict(analysis, storyboard); err != nil {
 			return 0, "", err
@@ -385,20 +396,28 @@ func (s *Service) submitVideoReplication(project *model.VideoReplicationProject,
 				return 0, "", err
 			}
 			t.skillEdit = true
-			t.prompt = replicationSkillEdit(project.VideoType, params, storyboard.Shots[t.index], *storyboard, brief, refs)
+			adaptedSubs := storyboard.SubtitlesAdapted || storyboard.VoiceAdapted
+			cleanBoard := *storyboard
+			cleanBoard.Changes = stripAdaptedSubtitleSceneEdits(cleanBoard.Changes, adaptedSubs)
+			cleanShot := storyboard.Shots[t.index]
+			cleanShot.SceneEdits = stripAdaptedSubtitleSceneEdits(cleanShot.SceneEdits, adaptedSubs)
+			cleanShot.Adaptation = normalizeReplicationSegmentTimes(cleanShot.Adaptation, cleanShot.SourceStartMs, cleanShot.SourceEndMs)
+			t.prompt = replicationSkillEdit(project.VideoType, params, cleanShot, cleanBoard, brief, refs)
 			// Keep any free-form or edited storyboard. Only drop an exact copy of
 			// the same ordered actions already compiled below, never a user edit.
-			if project.VideoType == VideoReplicationTypeProduct && brief == "" && analysis != nil && analysis.Structure != nil && len(analysis.Videos)>0 && t.index<len(analysis.Structure.Segments) {
-				cuts:=replicationCuts(analysis.Videos[0],t.sourceStartMs,t.sourceEndMs)
-				if ordered:=replicationOrderedPerformance(analysis.Structure.Segments[t.index],cuts); ordered!="" && ordered==storyboard.Shots[t.index].Prompt && ordered==storyboard.Shots[t.index].Action {
-					t.editedTimeline=""
+			if project.VideoType == VideoReplicationTypeProduct && brief == "" && analysis != nil && analysis.Structure != nil && len(analysis.Videos) > 0 && t.index < len(analysis.Structure.Segments) {
+				cuts := replicationCuts(analysis.Videos[0], t.sourceStartMs, t.sourceEndMs)
+				if ordered := replicationOrderedPerformance(analysis.Structure.Segments[t.index], cuts); ordered != "" && ordered == storyboard.Shots[t.index].Prompt && ordered == storyboard.Shots[t.index].Action {
+					t.editedTimeline = ""
 				}
 			}
 		}
 		if videoReplicationHasTarget(project.VideoType, VideoReplicationTypeProduct) && replacementRequired(project.VideoType, params) {
-			if replicationPhysicalRequired(project.VideoType,params) {
-				t.physical,err=replicationPhysicalTimeline(analysis,storyboard,*t)
-				if err!=nil{return 0,"",err}
+			if replicationPhysicalRequired(project.VideoType, params) {
+				t.physical, err = replicationPhysicalTimeline(analysis, storyboard, *t)
+				if err != nil {
+					return 0, "", err
+				}
 			}
 			t.functions, err = replicationFunctionTimeline(analysis, storyboard, *t)
 			if err != nil {
@@ -531,7 +550,8 @@ func (s *Service) submitVideoReplication(project *model.VideoReplicationProject,
 		if target.tailOf != "" {
 			visualRefs = nil
 		}
-		required := strings.TrimSpace(lockRule + "\n" + videoReplicationVisualContract(project.VideoType, params, visualRefs) + "\n" + videoReplicationReferenceSheetRule(visualRefs))
+		visualContract := videoReplicationVisualContractFor(analysis, project.VideoType, params, visualRefs)
+		required := strings.TrimSpace(lockRule + "\n" + visualContract + "\n" + videoReplicationReferenceSheetRule(visualRefs))
 		if binding := replicationMaterialBindings(analysis, visualRefs); binding != "" {
 			required += "\n" + binding
 		}
@@ -546,7 +566,9 @@ func (s *Service) submitVideoReplication(project *model.VideoReplicationProject,
 			required += "\n逐镜定位（本段成片时间）" + target.placements
 			if videoReplicationHasTarget(project.VideoType, VideoReplicationTypeProduct) {
 				subject := replicationProductAppearance(storyboard.NewSubject)
-				if subject == "" { subject = "上传商品本体，机位与姿态依原片" }
+				if subject == "" {
+					subject = "上传商品本体，机位与姿态依原片"
+				}
 				required += "\n仅用原物外观定位【" + storyboard.SourceLook + "】，原位重建为【" + subject + "】。"
 			}
 		} else if coverage := videoReplicationProductCoverage(project.VideoType, params, *storyboard, target.shotID, visualRefs); coverage != "" {
@@ -561,7 +583,7 @@ func (s *Service) submitVideoReplication(project *model.VideoReplicationProject,
 		if compactProductReference(params) && target.sourceEndMs-target.sourceStartMs > int64(videoReplicationClipSeconds(params, target.seconds, len(targetVoices)))*1000 {
 			required += "\n@视频1 是全段加速参考，请按时间比例还原到原片时长，保持正常语速和动作速度，完整覆盖首尾，不延长尾帧。"
 		}
-		if params.ReplaceMode != "precise-person" && target.sourceEndMs > target.sourceStartMs {
+		if target.sourceEndMs > target.sourceStartMs {
 			required += "\n以 @视频1 提供的镜头、机位、构图、运镜、切点与动作节奏为准，逐镜完成替换清单，保留与替换目标无关的对象。\n" + videoReplicationSubtitleRule
 			// 模型收的参考视频比本段短时只发了本段开头：告诉模型后面按原片接着拍满本段时长。
 			if videoReplicationFullReference(params) && !storyboard.Shots[target.index].DialogueExtended {
@@ -581,27 +603,45 @@ func (s *Service) submitVideoReplication(project *model.VideoReplicationProject,
 			prompt = strings.Replace(prompt, videoReplicationSubtitleRule, "", 1)
 		}
 		if target.skillEdit {
-			required += "\n" + prompt
+			if lead, rest := videoReplicationHoistSkillLead(prompt); lead != "" {
+				required = lead + "\n" + required
+				if rest != "" {
+					required += "\n" + rest
+				}
+			} else {
+				required += "\n" + prompt
+			}
 			prompt = ""
 		}
 		// The mandatory replacement core already specifies the material roles
 		// and continuity. Compress duplicate prose before clipping scene text.
-		if target.physical!="" && project.VideoType==VideoReplicationTypeProduct && params.ReplaceMode!="precise-product" {
-			full:=videoReplicationPromptBudgetFor(params)
-			core:=videoReplicationReplacementCore(project.VideoType,params,targetRefs,target.sourceEndMs>target.sourceStartMs)
-			if full.without(negative).without(required).limit<=full.size(core)+80 {
-				required=strings.Replace(required,videoReplicationVisualContract(project.VideoType,params,visualRefs),replicationCompactProductVisual(params,visualRefs),1)
-				if rules:=replicationSkillText(project.VideoType,params,"generate");rules!=""{
-					required=strings.Replace(required,rules,"原位逐件替换，保持视角、支撑和功能，清除旧外观。",1)
+		if target.physical != "" && project.VideoType == VideoReplicationTypeProduct && params.ReplaceMode != "precise-product" {
+			full := videoReplicationPromptBudgetFor(params)
+			core := videoReplicationReplacementCore(project.VideoType, params, targetRefs, target.sourceEndMs > target.sourceStartMs)
+			if full.without(negative).without(required).limit <= full.size(core)+80 {
+				required = strings.Replace(required, visualContract, replicationCompactProductVisual(params, visualRefs), 1)
+				required = strings.Replace(required, videoReplicationWholeProductLock, "整件全色块与遮挡边缘同步替换，禁止只改外壳留旧头脸；可动部件必须复现原片完整幅度与遮挡合拢；严禁把正面或内侧花纹、Logo、五官贴到背面或外表面。", 1)
+				if rules := replicationSkillText(project.VideoType, params, "generate"); rules != "" {
+					required = strings.Replace(required, rules, "原位逐件替换，保持视角、支撑和功能，清除旧外观。", 1)
 				}
-				if binding:=replicationMaterialBindings(analysis,visualRefs);binding!=""{
-					required=strings.Replace(required,binding,replicationMaterialBindingsFor(analysis,visualRefs,true),1)
+				if binding := replicationMaterialBindings(analysis, visualRefs); binding != "" {
+					required = strings.Replace(required, binding, replicationMaterialBindingsFor(analysis, visualRefs, true), 1)
 				}
 			}
 		}
-		budget := videoReplicationPromptBudgetFor(params).without(negative).without(required)
+		fullBudget := videoReplicationPromptBudgetFor(params)
+		budget := fullBudget.without(negative).without(required)
+		if budget.limit < 120 && required != "" {
+			core := videoReplicationReplacementCore(project.VideoType, params, targetRefs, target.sourceEndMs > target.sourceStartMs)
+			maxReq := max(120, fullBudget.without(negative).limit-140)
+			if core != "" && !strings.Contains(required, core) {
+				required = core + "\n" + required
+			}
+			required = (videoReplicationPromptBudget{limit: maxReq, runes: fullBudget.runes}).clip(required)
+			budget = fullBudget.without(negative).without(required)
+		}
 		if budget.limit <= 0 {
-			return submitted, "模型提示词上限不足以容纳商品定位和生成要求，请提高提示词上限或更换模型", nil
+			budget = videoReplicationPromptBudget{limit: max(120, fullBudget.limit/4), runes: fullBudget.runes}
 		}
 		if plan.AudioMode == videoReplicationAudioNative {
 			sentVoices := len(targetVoices)
@@ -641,7 +681,18 @@ func (s *Service) submitVideoReplication(project *model.VideoReplicationProject,
 			prompt += "\n" + negative
 		}
 		core := videoReplicationReplacementCore(project.VideoType, params, targetRefs, target.sourceEndMs > target.sourceStartMs)
-		if err := videoReplicationValidateReplacementPrompt(prompt, core, videoReplicationPromptBudgetFor(params)); err != nil {
+		finalBudget := videoReplicationPromptBudgetFor(params)
+		if core != "" && !strings.Contains(prompt, core) {
+			prompt = core + "\n" + prompt
+		}
+		if finalBudget.size(prompt) > finalBudget.limit {
+			if negative != "" && finalBudget.without(negative).limit > finalBudget.size(core)+40 {
+				prompt = finalBudget.without(negative).clip(strings.TrimSuffix(prompt, "\n"+negative)) + "\n" + negative
+			} else {
+				prompt = finalBudget.clip(prompt)
+			}
+		}
+		if err := videoReplicationValidateReplacementPrompt(prompt, core, finalBudget); err != nil {
 			return submitted, "", err
 		}
 		runParams, _ := json.Marshal(videoReplicationRunParameters{Skills: replicationSkillTrace(project.VideoType, params), Seconds: target.seconds, Ratio: params.Ratio, Resolution: params.Resolution, Model: params.Model, ModelLabel: params.ModelLabel, VideoType: project.VideoType, References: targetRefs, Mentions: mentions, Strategy: plan.Strategy, TailFrame: tailFrame})
@@ -870,10 +921,43 @@ func videoReplicationValidateReferences(videoType string, assets []model.VideoRe
 }
 
 // videoReplicationUserDirective 是所有复刻提示词（原片编辑、逐段生成、整片直出，任何品类）共用的用户要求段：
+// videoReplicationCompactDirectiveText normalizes multi-line user notes or change lists
+// onto a single cohesive line so directive prefix matching and priority hoisting never split them.
+func videoReplicationCompactDirectiveText(text string) string {
+	lines := strings.Split(strings.ReplaceAll(text, "\r", ""), "\n")
+	parts := make([]string, 0, len(lines))
+	for _, line := range lines {
+		if trimmed := strings.TrimSpace(line); trimmed != "" {
+			parts = append(parts, trimmed)
+		}
+	}
+	return strings.Join(parts, "；")
+}
+
+// videoReplicationHoistSkillLead extracts the leading edit command together with any
+// consecutive lock/anchor/user-directive lines so they sit before required contract text
+// and survive prompt-budget clipping.
+func videoReplicationHoistSkillLead(prompt string) (lead, rest string) {
+	if !strings.HasPrefix(prompt, "编辑视频：") {
+		return "", prompt
+	}
+	lead, rest, hasRest := strings.Cut(prompt, "\n")
+	for hasRest && (strings.HasPrefix(rest, "整件替换锁：") ||
+		strings.HasPrefix(rest, "首帧定妆锚点：") ||
+		strings.HasPrefix(rest, "用户补充要求（") ||
+		strings.HasPrefix(rest, "画面改动清单（")) {
+		line, tail, more := strings.Cut(rest, "\n")
+		lead += "\n" + line
+		rest, hasRest = tail, more
+	}
+	return lead, strings.TrimSpace(rest)
+}
+
 // 用户补充要求原文 + 分段规划整理出的画面改动清单，声明为最高优先级，压过「保持不变 / 与原片一致 / 其余物品保持原样」等通用规则。
 // source 是原片在提示词里的称呼（原片编辑为 @视频1）。都为空时返回空串。
 func videoReplicationUserDirective(brief, changes, source string) string {
-	brief, changes = strings.TrimSpace(brief), strings.TrimSpace(changes)
+	brief = videoReplicationCompactDirectiveText(brief)
+	changes = videoReplicationCompactDirectiveText(changes)
 	if brief == "" && changes == "" {
 		return ""
 	}
@@ -1309,7 +1393,11 @@ func (s *Service) syncVideoReplication(ctx context.Context, project *model.Video
 	case latestStatus == "succeeded":
 		next, stage, progress = model.VideoReplicationStatusCompleted, "完整视频已完成", 100
 	case latestStatus == "quality_failed":
-		next, stage, progress = model.VideoReplicationStatusFailed, "成片质量检查未通过："+clipText(outputs[0].Error, 200), 100
+		if outputs[0].ResourceID != "" && !hasReplicationFileIntegrityFailure(replicationOutputView(outputs[0]).Quality) {
+			next, stage, progress = model.VideoReplicationStatusCompleted, "完整视频已完成", 100
+		} else {
+			next, stage, progress = model.VideoReplicationStatusFailed, "成片质量检查未通过："+clipText(outputs[0].Error, 200), 100
+		}
 	case project.Paused:
 		next, stage = model.VideoReplicationStatusAnalyzed, project.PauseReason
 	case project.Status == model.VideoReplicationStatusFailed && latestStatus == "":
@@ -1317,10 +1405,12 @@ func (s *Service) syncVideoReplication(ctx context.Context, project *model.Video
 		next = model.VideoReplicationStatusAnalyzed
 		if params.Auto && planValid {
 			stage = "正在提交生成任务"
+		} else if params.Auto && !params.ConfirmFirst {
+			stage = "方案已就绪，正在提交生成"
 		} else if done > 0 {
 			stage = fmt.Sprintf("已生成 %d 个片段", done)
 		} else {
-			stage = "分镜已生成，等待确认方案"
+			stage = "分镜已生成，准备生成"
 		}
 		progress = 100
 	default:
@@ -1328,11 +1418,14 @@ func (s *Service) syncVideoReplication(ctx context.Context, project *model.Video
 	}
 	// stage 列是 varchar(200)：上游英文错误、暂停原因可能超长，超长写入会让每次同步都失败。
 	stage = videoReplicationClipRunes(strings.ToValidUTF8(stage, ""), 200)
-	if next != project.Status || stage != project.Stage || progress != project.Progress {
+	if next != project.Status || stage != project.Stage || progress != project.Progress || (autoFailure == "" && next != model.VideoReplicationStatusFailed && project.Error != "") {
 		project.Status, project.Stage, project.Progress = next, stage, progress
 		values := map[string]any{"status": next, "stage": stage, "progress": progress}
 		if autoFailure != "" {
 			values["error"] = clipText(autoFailure, 600)
+		} else if next != model.VideoReplicationStatusFailed && project.Error != "" {
+			values["error"] = ""
+			project.Error = ""
 		}
 		return s.repo.UpdateVideoReplicationProject(project.UserID, project.ID, values)
 	}
@@ -1476,9 +1569,24 @@ func buildVideoReplicationTimeline(storyboard VideoReplicationStoryboard, params
 			timeline.BurnSubtitleStyle = captions.Style
 			timeline.BurnSubtitleFont = captions.Font
 		}
-		if captions.Design != nil || len(captions.Overlays) > 0 {
-			timeline.BurnText = &ViralCaptionPlan{Style: captions.Style, Font: captions.Font, Cues: []ViralCaptionCue{}, Design: captions.Design, Overlays: captions.Overlays}
+		if captions.Design != nil || len(captions.Overlays) > 0 || captions.AIDisclaimer || params.AIDisclaimer {
+			timeline.BurnText = &ViralCaptionPlan{
+				Style:        captions.Style,
+				Font:         captions.Font,
+				Cues:         []ViralCaptionCue{},
+				Design:       captions.Design,
+				Overlays:     captions.Overlays,
+				AIDisclaimer: captions.AIDisclaimer || params.AIDisclaimer,
+			}
 		}
+	} else if params.AIDisclaimer {
+		timeline.BurnText = &ViralCaptionPlan{Style: "clean", Font: "sans", Cues: []ViralCaptionCue{}, AIDisclaimer: true}
+	}
+	if params.ViralSource != "" {
+		timeline.BGMMode = resolveDouyinBGMStyle(params.BGMMode, params.WorkCategory)
+		timeline.BGMResourceID = strings.TrimSpace(params.BGMResourceID)
+		timeline.Loudnorm = timeline.BGMMode != "" || timeline.BGMResourceID != "" || params.Subtitles || params.AIDisclaimer
+		timeline.WhisperAlign = params.GenerateAudio && params.Subtitles && timeline.BurnSubtitleStyle != ""
 	}
 	dubbed := plan != nil && plan.AudioMode == videoReplicationAudioTTS
 	if dubbed || (plan != nil && plan.AudioMode == videoReplicationAudioMute) {
@@ -1672,6 +1780,21 @@ func (s *Service) composeVideoReplicationOutput(project *model.VideoReplicationP
 	if len(missing) > 0 {
 		return BadAuthRequest("以下片段还没有成功生成的版本：" + strings.Join(missing, "、"))
 	}
+	var sourceFPS float64
+	if analysis := videoReplicationSavedAnalysis(project); analysis != nil && len(analysis.Videos) > 0 {
+		sourceFPS = analysis.Videos[0].FPS
+	}
+	if sourceFPS <= 0 {
+		if assets, err := s.repo.VideoReplicationAssets(project.UserID, project.ID); err == nil {
+			for _, a := range assets {
+				if a.Category == model.VideoReplicationAssetReferenceVideo && a.IsPrimary && a.FPS > 0 {
+					sourceFPS = a.FPS
+					break
+				}
+			}
+		}
+	}
+	timeline.TargetFPS = resolveComposeTargetFPS(sourceFPS)
 	// 替换音频 + 原片伴奏：各段只取分离出的新人声，背景音乐用整条原伴奏。
 	if plan.Instrumental != "" && plan.AudioMode == videoReplicationAudioNative && plan.Strategy == VideoReplicationStrategySegmented {
 		chosen, _ := videoReplicationChosenRuns(runs)

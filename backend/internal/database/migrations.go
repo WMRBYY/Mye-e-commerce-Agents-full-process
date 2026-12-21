@@ -13,7 +13,7 @@ import (
 	"gorm.io/gorm"
 )
 
-const CurrentSchemaVersion int64 = 135
+const CurrentSchemaVersion int64 = 133
 
 const baselineSchemaChecksum = "sha256:open-ai-canvas-schema-v1-20260830"
 const schemaMigrationAppliedAtIndexChecksum = "sha256:schema-migrations-applied-at-index-v2-20260830"
@@ -606,8 +606,13 @@ var schemaMigrations = []migration{
 	}},
 	{version: 132, name: "resource_objects", checksum: "sha256:resource-objects-v122", apply: migrateResourceObjects},
 	{version: 133, name: "canvas_transfer", checksum: "sha256:canvas-transfer-v123", apply: migrateCanvasTransfer},
-	{version: 134, name: "payment_order_retry_backoff", checksum: "sha256:payment-order-retry-backoff-v134-20261215", apply: migratePaymentOrderRetryBackoff},
-	{version: 135, name: "video_replication_run_uniqueness", checksum: "sha256:video-replication-run-uniqueness-v135-20261215", apply: migrateVideoReplicationRunUniqueness},
+}
+
+func ensureAuditRemediationSchema(tx *gorm.DB) error {
+	if err := migratePaymentOrderRetryBackoff(tx); err != nil {
+		return err
+	}
+	return migrateVideoReplicationRunUniqueness(tx)
 }
 
 func migratePaymentOrderRetryBackoff(tx *gorm.DB) error {
@@ -635,7 +640,10 @@ func migrateVideoReplicationRunUniqueness(tx *gorm.DB) error {
 	if !tx.Migrator().HasTable(&model.VideoReplicationShotRun{}) {
 		return nil
 	}
-	// 先消除升级前可能遗留的同 (project_id, shot_id, kind, version) 重复版本号，确保唯一索引可幂等创建。
+	if tx.Migrator().HasIndex(&model.VideoReplicationShotRun{}, "idx_video_replication_run_version") &&
+		tx.Migrator().HasIndex(&model.VideoReplicationShotRun{}, "idx_video_replication_run_active") {
+		return nil
+	}
 	var runs []model.VideoReplicationShotRun
 	if err := tx.Select("id", "project_id", "shot_id", "kind", "version", "created_at").
 		Order("project_id ASC, shot_id ASC, kind ASC, version ASC, created_at ASC, id ASC").
@@ -661,7 +669,6 @@ func migrateVideoReplicationRunUniqueness(tx *gorm.DB) error {
 			return err
 		}
 	}
-	// 清理升级前同一 (project_id, shot_id, kind) 下可能并存的多个活动任务，仅保留最新一条，避免创建部分唯一索引失败。
 	var activeRuns []model.VideoReplicationShotRun
 	if err := tx.Select("id", "project_id", "shot_id", "kind", "version", "created_at").
 		Where("status IN ?", []string{model.VideoReplicationRunSubmitting, model.VideoReplicationRunQueued, model.VideoReplicationRunRunning}).
@@ -1723,6 +1730,12 @@ func MigrateSchema(db *gorm.DB) error {
 			return err
 		}
 		if err := migrateDouyin(tx); err != nil {
+			return err
+		}
+		if err := ensureAuditRemediationSchema(tx); err != nil {
+			return err
+		}
+		if err := ensureMarketingSchema(tx); err != nil {
 			return err
 		}
 		return RequireSchemaVersion(tx)

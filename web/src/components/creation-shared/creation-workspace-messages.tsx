@@ -20,6 +20,7 @@ import {
     ImagePlus,
     Info,
     Maximize2,
+    Megaphone,
     Music2,
     Pencil,
     RefreshCw,
@@ -47,7 +48,9 @@ import { isGenerationCostUncertainError } from "@/lib/canvas/canvas-generation-b
 import { generationPhaseHint, generationPhaseLabel, generationPhaseStep, generationTaskPhase, generationTaskSavingState, generationTaskShowsProgress, type GenerationPhase } from "@/lib/generation-task-display";
 import { useTaskElapsed } from "@/hooks/use-task-elapsed";
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode, type VideoHTMLAttributes } from "react";
+import { useNavigate } from "react-router";
 import { useTranslation } from "react-i18next";
+import { openMarketingPublish } from "@/lib/marketing-navigation";
 import { currentLocale, translate } from "@/i18n";
 import { useCopyText } from "@/hooks/use-copy-text";
 import { type CreationReference, displayCreationPrompt } from "./creation-references";
@@ -373,6 +376,7 @@ export function MediaResult({
     batch?: CreationBatchActions;
 }) {
     const { t } = useTranslation();
+    const navigate = useNavigate();
     const [deleteOpen, setDeleteOpen] = useState(false);
     const [previewUrl, setPreviewUrl] = useState("");
     const [previewStorageKey, setPreviewStorageKey] = useState<string | undefined>(undefined);
@@ -588,6 +592,7 @@ export function MediaResult({
     const batchModel = batch && item.model ? pickerModelDisplayName(config, item.model) : "";
     const batchMeta = batch ? [batchModel, creationRatioLabel(item.settings?.ratio), isVideo ? (item.settings?.videoQuality ? `${item.settings.videoQuality}P` : "") : creationTierLabel(pixelWidth, pixelHeight)].filter(Boolean) : [];
     const videoKey = resultEntries[0]?.key || resultStorageKeys[0] || "video";
+    const firstVideoResId = isVideo ? resourceIdFromStorageKey(resultStorageKeys[0] || videoKey) : "";
     const videoState = displayResultUrls[0] ? mediaStates[videoKey] || "loading" : "loading";
     // 同一次生成有多张图时，预览里可用左右按钮或方向键循环切换。
     const previewIndex = previewType === "image" && previewUrl ? resultEntries.findIndex((entry) => entry.key === previewKey) : -1;
@@ -729,6 +734,15 @@ export function MediaResult({
                         <RefreshCw />
                         {t("createWorkspace.batch.regenerate")}
                     </button>
+                    {isVideo && firstVideoResId ? (
+                        <button
+                            type="button"
+                            onClick={() => openMarketingPublish(navigate, [`res:${firstVideoResId}`], { prompt: batch.prompt })}
+                        >
+                            <Megaphone />
+                            多平台发布
+                        </button>
+                    ) : null}
                     <Dropdown
                         trigger={["click"]}
                         placement="bottomLeft"
@@ -778,6 +792,15 @@ export function MediaResult({
                     <Button type="link" size="small" loading={openingCanvas} disabled={!canContinueWithResults} title={canContinueWithResults ? undefined : t("createWorkspace.result.canvasNeedsSaved")} onClick={() => onContinueCanvas(resultAssetIds)}>
                         {t("createWorkspace.result.addToCanvas")}
                     </Button>
+                    {isVideo && firstVideoResId ? (
+                        <Button
+                            type="link"
+                            size="small"
+                            onClick={() => openMarketingPublish(navigate, [`res:${firstVideoResId}`])}
+                        >
+                            多平台发布
+                        </Button>
+                    ) : null}
                     {resultEntries.map(({ key, url }, index) => (
                         <button
                             type="button"

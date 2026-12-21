@@ -25,8 +25,9 @@ type VideoReplicationExecution struct {
 	ReferenceSeconds []float64 `json:"referenceSeconds"`
 	Warnings         []string  `json:"warnings"`
 	// 只在服务端复算，序列化后的旧清单不具备本次提交的授权。
-	matchesSubmission bool
-	notices           int
+	matchesSubmission      bool
+	notices                int
+	cutAlignedWithinBudget bool
 }
 
 // 绑定当前请求、模型、素材和报价。分析生成的分镜和素材描述不参与授权。
@@ -40,15 +41,19 @@ func replicationAutoScope(project *model.VideoReplicationProject, params VideoRe
 	return hex.EncodeToString(sum[:])
 }
 
-// 口播、伴奏、口型提示不改变报价或任务数。未知风险、额外费用和次数仍需确认。
+// 口播、伴奏、口型及不影响报价与任务数的能力提示不阻断一键自动启动；未知风险、额外费用和次数变化仍需确认。
 func (review *VideoReplicationExecution) notice(text string) {
 	review.Warnings = append(review.Warnings, text)
 	review.notices++
 }
 
 func (review *VideoReplicationExecution) canStart(params VideoReplicationParameters) bool {
+	maxTasks := params.MaxVideoTasks
+	if fixedReplicationDuration(params) && review.cutAlignedWithinBudget && review.VideoTasks >= 2 && review.VideoTasks <= min(videoReplicationMaxShotsOut, 6) {
+		maxTasks = max(maxTasks, review.VideoTasks)
+	}
 	if !params.Auto || params.ConfirmFirst || review.ImageTasks > 0 || review.ImageCredits > 0 ||
-		review.VideoTasks < 1 || review.VideoTasks > params.MaxVideoTasks ||
+		review.VideoTasks < 1 || review.VideoTasks > maxTasks ||
 		math.Round(review.VideoCredits*1e6) > math.Round(params.AutoEstimate*1e6) {
 		return false
 	}
@@ -149,7 +154,13 @@ func (s *Service) quoteVideoReplicationExecution(project *model.VideoReplication
 		return nil, err
 	}
 	audio, _, adapted := videoReplicationAutoAudio(project, params)
-	review := &VideoReplicationExecution{matchesSubmission: matches, VideoTasks: len(board.Shots), AudioMode: audio, Warnings: []string{}}
+	review := &VideoReplicationExecution{
+		matchesSubmission:      matches,
+		cutAlignedWithinBudget: fixedReplicationDuration(params) && isValidCutAlignedWholeBoard(params, params.TargetSeconds, 0, board),
+		VideoTasks:             len(board.Shots),
+		AudioMode:              audio,
+		Warnings:               []string{},
+	}
 	voices := 0
 	if audio == videoReplicationAudioNative {
 		voices = len(videoReplicationVoiceAudios(assets, videoReplicationMaxVoiceAudios))
@@ -266,10 +277,10 @@ func (s *Service) quoteVideoReplicationExecution(project *model.VideoReplication
 		if videoReplicationFullReference(params) {
 			return nil, BadAuthRequest("当前分段无法覆盖完整原片，请重新分析或更换支持更长参考视频的模型")
 		}
-		review.Warnings = append(review.Warnings, "部分分段只能参考原片开头，后续画面由模型重建；生成次数保持不变，无法保证完整跟随原片。")
+		review.notice("部分分段只能参考原片开头，后续画面由模型重建；生成次数保持不变，无法保证完整跟随原片。")
 	}
 	if !videoReplicationEditMode(params) {
-		review.Warnings = append(review.Warnings, "所选模型只接收素材图片，通过分析文字重建视频，不能直接参考完整原片。")
+		review.notice("所选模型只接收素材图片，通过分析文字重建视频，不能直接参考完整原片。")
 	}
 	if videoReplicationOnCameraSpeech(videoReplicationSavedAnalysis(project)) && (videoReplicationHasTarget(project.VideoType, VideoReplicationTypeModel) || videoReplicationHasTarget(project.VideoType, VideoReplicationTypeFace)) {
 		review.notice("人物口型由视频模型生成，当前没有独立口型同步服务，完成后需要检查。")
@@ -284,7 +295,7 @@ func (s *Service) quoteVideoReplicationExecution(project *model.VideoReplication
 		}
 	}
 	if audio == videoReplicationAudioOriginal && !adapted && (videoReplicationHasTarget(project.VideoType, VideoReplicationTypeProduct) || videoReplicationHasTarget(project.VideoType, VideoReplicationTypeApparel)) && videoReplicationStoryboardHasLines(*board) {
-		review.Warnings = append(review.Warnings, "当前模型不能改写口播，保留原声会保留原商品台词，请确认台词仍适用于新商品。")
+		review.notice("当前模型不能改写口播，保留原声会保留原商品台词，请确认台词仍适用于新商品。")
 	}
 	params.Auto, params.ConfirmFirst, params.AutoEstimate, params.MaxVideoTasks, params.SubmissionID, params.AutoScope = false, false, 0, 0, "", ""
 	raw, err := json.Marshal(struct {

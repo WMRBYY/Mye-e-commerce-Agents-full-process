@@ -123,12 +123,40 @@ function mergeTaskUpdate(previous: GenerationTask | undefined, next: GenerationT
     return previous ? { ...previous, ...next, clientContext: next.clientContext || previous.clientContext } : next;
 }
 
+export type WorkbenchVideoControls = {
+    hasModels: boolean;
+    selectedModel: string;
+    toolbarModelPicker: ReactNode;
+    notice: ReactNode;
+    durationSupported: boolean;
+    seconds: string;
+    durationOptions: Array<{ value: string; label: string }>;
+    onSecondsChange: (value: string) => void;
+    ratios: Array<{ value: string; label: string; caption?: string; title?: string; ratio?: number }>;
+    ratio: string;
+    onRatioChange: (value: string) => void;
+    resolutions: Array<{ value: string; label: string }>;
+    resolution: string;
+    onResolutionChange: (value: string) => void;
+    audioSupported: boolean;
+    audioChecked: boolean;
+    onAudioChange: (checked: boolean) => void;
+    watermarkSupported: boolean;
+    watermarkChecked: boolean;
+    onWatermarkChange: (checked: boolean) => void;
+    count: number;
+    maxCount: number;
+    countHint: string;
+    onCountChange: (value: number) => void;
+};
+
 export type WorkbenchComposerParts = {
     inputs: ReactNode;
     settings: ReactNode;
     footer: ReactNode;
     modelLabel: string;
     specLabel: string;
+    videoControls?: WorkbenchVideoControls;
     onPaste: (event: ClipboardEvent<HTMLElement>) => void;
     onSubmit: () => void;
 };
@@ -1728,6 +1756,18 @@ function ScopedWorkbenchPage({ kind, renderComposer, canvasVideo, galleryPresent
             />
         </>
     );
+    const selectModel = (value: string) => {
+        if (modelPickerDetails.current) {
+            modelPickerDetails.current.open = false;
+            modelPickerDetails.current.querySelector("summary")?.focus({ preventScroll: true });
+        }
+        if (canvasVideo) {
+            setNodeModel(value);
+            return;
+        }
+        updateConfig(kind === "image" ? "imageModel" : "videoModel", value);
+        updateConfig("model", value);
+    };
     const modelPicker = models.length ? (
         <ModelPicker
             config={config}
@@ -1740,18 +1780,7 @@ function ScopedWorkbenchPage({ kind, renderComposer, canvasVideo, galleryPresent
             className="creation-model-picker wb-model-picker"
             showSelectedPrice={false}
             showOptionPrices
-            onChange={(value) => {
-                if (modelPickerDetails.current) {
-                    modelPickerDetails.current.open = false;
-                    modelPickerDetails.current.querySelector("summary")?.focus({ preventScroll: true });
-                }
-                if (canvasVideo) {
-                    setNodeModel(value);
-                    return;
-                }
-                updateConfig(kind === "image" ? "imageModel" : "videoModel", value);
-                updateConfig("model", value);
-            }}
+            onChange={selectModel}
             placeholder={`选择${kindLabel}模型`}
         />
     ) : (
@@ -1762,6 +1791,50 @@ function ScopedWorkbenchPage({ kind, renderComposer, canvasVideo, galleryPresent
             </a>
         </div>
     );
+    const toolbarModelPicker = models.length ? (
+        <ModelPicker
+            config={config}
+            value={selectedModel}
+            capability={capability}
+            requirements={pickerRequirements}
+            variant="creation"
+            placement="topLeft"
+            workspaceSurface
+            closeOnSelect
+            adaptiveTrigger
+            mobileBack
+            className="creation-model-picker sp-model-picker svg-model-picker"
+            popoverClassName="svg-model-picker-popover"
+            showSelectedPrice={false}
+            showOptionPrices
+            onChange={selectModel}
+            placeholder={`选择${kindLabel}模型`}
+        />
+    ) : null;
+    const settingsNotice = selectedModel ? (
+        <MediaSettingsNotice
+            config={composerConfig}
+            capability={kind}
+            onChange={(field, value) => {
+                if (field === "size") {
+                    setRatio(value);
+                    if (!canvasVideo) kind === "image" ? rememberImageSettings({ ratio: value }) : rememberVideoSettings({ ratio: value });
+                } else if (field === "quality") {
+                    setQuality(value);
+                    rememberImageSettings({ quality: value });
+                } else if (field === "imageResolution") {
+                    setImageResolution(value);
+                    rememberImageSettings({ imageResolution: value });
+                } else if (field === "videoSeconds") {
+                    setSeconds(value);
+                    if (!canvasVideo) rememberVideoSettings({ seconds: value });
+                } else if (field === "vquality") {
+                    setVideoQuality(value);
+                    if (!canvasVideo) rememberVideoSettings({ videoQuality: value });
+                } else if (!canvasVideo) updateConfig(field as keyof typeof config, value);
+            }}
+        />
+    ) : null;
     const settings = (
         <>
             <ComposerSection title="模型与规格" hint="可选参数随模型变化">
@@ -1778,28 +1851,7 @@ function ScopedWorkbenchPage({ kind, renderComposer, canvasVideo, galleryPresent
                 )}
                 {selectedModel ? (
                     <>
-                        <MediaSettingsNotice
-                            config={composerConfig}
-                            capability={kind}
-                            onChange={(field, value) => {
-                                if (field === "size") {
-                                    setRatio(value);
-                                    if (!canvasVideo) kind === "image" ? rememberImageSettings({ ratio: value }) : rememberVideoSettings({ ratio: value });
-                                } else if (field === "quality") {
-                                    setQuality(value);
-                                    rememberImageSettings({ quality: value });
-                                } else if (field === "imageResolution") {
-                                    setImageResolution(value);
-                                    rememberImageSettings({ imageResolution: value });
-                                } else if (field === "videoSeconds") {
-                                    setSeconds(value);
-                                    if (!canvasVideo) rememberVideoSettings({ seconds: value });
-                                } else if (field === "vquality") {
-                                    setVideoQuality(value);
-                                    if (!canvasVideo) rememberVideoSettings({ videoQuality: value });
-                                } else if (!canvasVideo) updateConfig(field as keyof typeof config, value);
-                            }}
-                        />
+                        {settingsNotice}
                         {specControls}
                     </>
                 ) : null}
@@ -1812,6 +1864,44 @@ function ScopedWorkbenchPage({ kind, renderComposer, canvasVideo, galleryPresent
             )}
         </>
     );
+    const videoControls: WorkbenchVideoControls | undefined =
+        kind === "video"
+            ? {
+                  hasModels: models.length > 0,
+                  selectedModel,
+                  toolbarModelPicker,
+                  notice: settingsNotice,
+                  durationSupported: Boolean(videoProfile && videoProfile.durationSupported !== false && durationOptions.length),
+                  seconds,
+                  durationOptions,
+                  onSecondsChange: (value) => {
+                      setSeconds(value);
+                      if (!canvasVideo) rememberVideoSettings({ seconds: value });
+                  },
+                  ratios: videoProfile?.ratios.length ? videoRatioOptions(videoProfile.ratios) : [],
+                  ratio,
+                  onRatioChange: (value) => {
+                      setRatio(value);
+                      if (!canvasVideo) rememberVideoSettings({ ratio: value });
+                  },
+                  resolutions: videoProfile?.resolutions.length ? videoProfile.resolutions.map((value) => ({ value: value.replace(/p$/i, ""), label: value.toUpperCase() })) : [],
+                  resolution: videoQuality,
+                  onResolutionChange: (value) => {
+                      setVideoQuality(value);
+                      if (!canvasVideo) rememberVideoSettings({ videoQuality: value });
+                  },
+                  audioSupported: Boolean(videoProfile?.generateAudio.supported),
+                  audioChecked: config.videoGenerateAudio === "true",
+                  onAudioChange: (value) => (canvasVideo ? setNodeAudio(value) : updateConfig("videoGenerateAudio", String(value))),
+                  watermarkSupported: Boolean(videoProfile?.watermark.supported),
+                  watermarkChecked: config.videoWatermark === "true",
+                  onWatermarkChange: (value) => (canvasVideo ? setNodeWatermark(value) : updateConfig("videoWatermark", String(value))),
+                  count: requestedCount,
+                  maxCount: batchLimit,
+                  countHint: limitHint ? `${countHint} · ${limitHint}` : countHint,
+                  onCountChange: changeCount,
+              }
+            : undefined;
     const footer = <ComposerFooter kind={kind} count={requestedCount} taskCount={plan.length} estimate={estimateLabel} compact={galleryPresentation === "timeline"} busy={busy} disabledReason={disabledReason} onSubmit={() => void submit()} />;
     const content = (
         <>
@@ -1823,6 +1913,7 @@ function ScopedWorkbenchPage({ kind, renderComposer, canvasVideo, galleryPresent
                         footer,
                         modelLabel: selectedModel ? modelDisplayName(config, selectedModel) : "选择视频模型",
                         specLabel: [videoProfile?.durationSupported !== false ? `${seconds} 秒` : "", videoProfile?.ratios.length ? ratio : "", videoProfile?.resolutions.length ? formatVideoResolutionLabel(videoQuality) : ""].filter(Boolean).join(" · "),
+                        videoControls,
                         onPaste: handlePaste,
                         onSubmit: () => void submit(),
                     })

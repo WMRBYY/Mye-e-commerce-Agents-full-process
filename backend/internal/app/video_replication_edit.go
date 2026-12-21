@@ -32,7 +32,7 @@ func videoReplicationTopViewSourceDuration(modelName string) bool {
 const videoReplicationEditMaxClipBytes int64 = 18 << 20
 
 // videoReplicationEditClipVersion 随截取规格（画面尺寸、帧率）变化递增，避免重新提交时复用旧规格的片段文件。
-const videoReplicationEditClipVersion = 4
+const videoReplicationEditClipVersion = 5
 
 func videoReplicationEditMode(params VideoReplicationParameters) bool {
 	return params.MaxReferenceVideos > 0 && params.ReferenceMode == "reference" && (!params.Dance || fixedReplicationDuration(params))
@@ -157,7 +157,7 @@ func videoReplicationEditPrompt(videoType string, params VideoReplicationParamet
 		if swap.target == VideoReplicationTypeProduct {
 			// 用结构对齐看到的原商品外观点名要换掉的东西，用商品本体点名换成什么：只写「主要商品」时模型常认不出原商品，
 			// 只给它调个色；商品图里同时摆着包装盒、道具时，不点名本体就会整套搬进视频。
-			if look := strings.TrimSpace(storyboard.SourceLook); look != "" && strings.TrimSpace(params.SubjectHint) == "" {
+			if look := strings.TrimSpace(storyboard.SourceLook); look != "" && !strings.Contains(swap.from, look) {
 				swap.from += "（" + look + "）"
 			}
 			if subject := strings.TrimSpace(storyboard.NewSubject); subject != "" {
@@ -485,7 +485,7 @@ func videoReplicationSceneEditClauses(edits, source string) []string {
 	clauses := []string{}
 	for _, item := range strings.Split(strings.TrimSpace(edits), "；") {
 		from, to, ok := strings.Cut(strings.TrimSpace(item), "→")
-		if from, to = strings.TrimSpace(from), strings.TrimSpace(to); ok && from != "" && to != "" {
+		if from, to = strings.TrimSpace(from), cleanSceneEditTarget(to); ok && from != "" && to != "" {
 			clauses = append(clauses, "把 "+source+" 中的"+from+"替换成"+to)
 		}
 	}
@@ -632,16 +632,14 @@ func (s *Service) videoReplicationSourceClip(project *model.VideoReplicationProj
 	return clipID, err
 }
 
-// videoReplicationEditClipFPS 返回片段要统一到的帧率：Seedance 只接收 24–60 帧的参考视频，低于 24 帧补到 24，
-// 高于 60 帧降到 30；范围内或未知时返回 0，保持原帧率。
+// videoReplicationEditClipFPS 将非 24fps 的参考片段统一到精确的 24fps CFR：
+// 主流视频编辑模型（Seedance/Wan/Kling 等）以 24fps 原生输出，输入 60/30fps 会造成切点延迟和慢动作漂移；
+// 已经在 23.5–25fps 范围内时返回 0，保持原帧率。
 func videoReplicationEditClipFPS(source float64) int {
-	switch {
-	case source > 0 && source < 24:
-		return 24
-	case source > 60:
-		return 30
+	if source >= 23.5 && source <= 25.0 {
+		return 0
 	}
-	return 0
+	return 24
 }
 
 // videoReplicationEditClipFilter 是片段的画面滤镜：总像素落在 Seedance 参考视频允许的 [409600, 927408]
@@ -675,7 +673,7 @@ func cutGuidedVideoReplicationEditClip(ctx context.Context, ffmpegBin, input str
 		args = append(args, "-an")
 	}
 	if len(source) > 0 && source[0] > lengthMs {
-		filter = fmt.Sprintf("trim=duration=%.3f,settb=AVTB,setpts=(PTS-STARTPTS)*%d/%d,fps=30,", float64(source[0])/1000, lengthMs, source[0]) + videoReplicationEditClipFilter(0)
+		filter = fmt.Sprintf("trim=duration=%.3f,settb=AVTB,setpts=(PTS-STARTPTS)*%d/%d,fps=24,", float64(source[0])/1000, lengthMs, source[0]) + videoReplicationEditClipFilter(0)
 		if withAudio {
 			args = append(args, "-af", fmt.Sprintf("atrim=duration=%.3f,asetpts=PTS-STARTPTS,atempo=%.9f", float64(source[0])/1000, float64(source[0])/float64(lengthMs)))
 		}

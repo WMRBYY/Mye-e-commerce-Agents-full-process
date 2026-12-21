@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useNavigate } from "react-router";
 import { App, Button, Input, InputNumber } from "antd";
 import { createStore, useStore } from "zustand";
-import { ArrowDownToLine, ArrowLeft, ArrowRight, CheckCheck, ChevronRight, FileVideo, Film, PanelLeftClose, PanelLeftOpen, Pause, Play, Plus, Ratio, SkipBack, SkipForward, StepBack, StepForward, Upload } from "lucide-react";
+import { ArrowDownToLine, ArrowLeft, ArrowRight, CheckCheck, ChevronRight, FileVideo, Film, Megaphone, PanelLeftClose, PanelLeftOpen, Pause, Play, Plus, Ratio, SkipBack, SkipForward, StepBack, StepForward, Upload } from "lucide-react";
 import { WorkspaceErrorState, WorkspaceLoadingState } from "@/components/layout/workspace-state";
+import { openMarketingPublish } from "@/lib/marketing-navigation";
 import { SegmentedControl } from "@/components/ui/base/segmented-control";
 import { canSplitClip, clipOffsetAt, CUT_FPS, cutFramingAt, cutLayout, cutTimecode, MIN_CUT_MS, ORIGINAL_FRAMING, sourceAt, wholeClip, type CutEdit, type CutFraming } from "@/lib/drama/episode-cut";
 import { cutCaptionTrack, editedCueTrack } from "@/lib/drama/cut-captions";
@@ -48,6 +50,7 @@ export function FinalView({
     onToggleRail?: () => void;
 }) {
     const { episode } = detail;
+    const navigate = useNavigate();
     const { message } = App.useApp();
     const [previewChoice, setPreviewChoice] = useState<"original" | "cut">("original");
     const [editSource, setEditSource] = useState<"cut" | "segments">("cut");
@@ -329,6 +332,18 @@ export function FinalView({
                                 <Button size="small" icon={<ArrowDownToLine />} onClick={() => void downloadResource(episode.finalResourceId!, `${title}-第${episode.number}集.mp4`).catch(fail)}>
                                     下载成片
                                 </Button>
+                                <Button
+                                    size="small"
+                                    icon={<Megaphone />}
+                                    onClick={() =>
+                                        openMarketingPublish(navigate, [`drama:${episode.id}`], {
+                                            productName: `${title} 第${episode.number}集`,
+                                            scriptSummary: episode.synopsis,
+                                        })
+                                    }
+                                >
+                                    多平台发布
+                                </Button>
                             </>
                         ) : (
                             <>
@@ -341,6 +356,20 @@ export function FinalView({
                                 <Button size="small" type="primary" disabled={disabled} icon={<ArrowDownToLine />} onClick={() => exportCut("mp4")}>
                                     本机导出 MP4
                                 </Button>
+                                {episode.finalResourceId ? (
+                                    <Button
+                                        size="small"
+                                        icon={<Megaphone />}
+                                        onClick={() =>
+                                            openMarketingPublish(navigate, [`drama:${episode.id}`], {
+                                                productName: `${title} 第${episode.number}集`,
+                                                scriptSummary: episode.synopsis,
+                                            })
+                                        }
+                                    >
+                                        多平台发布
+                                    </Button>
+                                ) : null}
                             </>
                         )}
                     </div>

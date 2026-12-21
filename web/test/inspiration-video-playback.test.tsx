@@ -31,7 +31,7 @@ Object.defineProperty(media, "pause", { configurable: true, value: () => { pause
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { InspirationVideo } = await import("../src/pages/inspirations/inspiration-video");
-const item = { id: "seedance:test", title: "测试视频", image: "/cover.webp", videoUrl: "https://media.goodcase-ai.relay.example.invalid/test.mp4", mode: "video" } as CreationInspiration;
+const item = { id: "seedance:test", title: "测试视频", image: "/cover.webp", videoUrl: "https://media.goodcase.ai/test.mp4", mode: "video" } as CreationInspiration;
 
 afterAll(() => {
     dom.happyDOM.abort();

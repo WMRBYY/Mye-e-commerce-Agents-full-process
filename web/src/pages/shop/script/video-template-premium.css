@@ -1,0 +1,344 @@
+@import "@/themes/longying-ink/fonts.css";
+
+/* ==========================================================================
+   创作模板库 — 完整无裁切瀑布流 + 高级 3D 立体悬浮卡片 + 底部毛玻璃 Dock
+   ========================================================================== */
+
+.swb-template-masonry {
+    display: flex;
+    align-items: flex-start;
+    gap: 18px;
+    width: 100%;
+    overflow: visible;
+    perspective: 1200px;
+}
+
+.swb-template-col {
+    flex: 1 1 0;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 18px;
+    overflow: visible;
+}
+
+.swb-template-card {
+    --card-rx: 0deg;
+    --card-ry: 0deg;
+    --card-gx: 50%;
+    --card-gy: 26%;
+    --card-hover: 0;
+    --tpl-bg: rgba(255, 255, 255, 0.94);
+    --tpl-border: rgba(15, 23, 42, 0.09);
+    --tpl-bevel: inset 0 1px 0 rgba(255, 255, 255, 0.92);
+    --tpl-shadow:
+        var(--tpl-bevel),
+        0 14px 30px -20px rgba(15, 23, 42, 0.2),
+        0 3px 10px -4px rgba(15, 23, 42, 0.06);
+    --tpl-shadow-hover:
+        inset 0 1px 0 rgba(255, 255, 255, 0.95),
+        0 28px 58px -22px rgba(15, 23, 42, 0.34),
+        0 10px 22px -8px rgba(15, 23, 42, 0.14);
+    --tpl-glare: rgba(255, 255, 255, 0.34);
+
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    padding: 0;
+    border-radius: 18px;
+    overflow: hidden;
+    background: var(--tpl-bg);
+    border: 1px solid var(--tpl-border);
+    box-shadow: var(--tpl-shadow);
+    text-align: left;
+    cursor: pointer;
+    transform-style: preserve-3d;
+    will-change: transform;
+    transition:
+        transform 260ms cubic-bezier(0.22, 1, 0.36, 1),
+        border-color 220ms ease,
+        box-shadow 280ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+html.dark .swb-template-card {
+    --tpl-bg: linear-gradient(170deg, rgba(24, 27, 33, 0.92) 0%, rgba(14, 16, 20, 0.96) 100%);
+    --tpl-border: rgba(255, 255, 255, 0.09);
+    --tpl-bevel: inset 0 1px 0 rgba(255, 255, 255, 0.11);
+    --tpl-shadow:
+        var(--tpl-bevel),
+        0 16px 34px -22px rgba(0, 0, 0, 0.9),
+        0 4px 12px -4px rgba(0, 0, 0, 0.56);
+    --tpl-shadow-hover:
+        inset 0 1px 0 rgba(255, 255, 255, 0.2),
+        0 32px 66px -22px rgba(0, 0, 0, 0.96),
+        0 0 0 1px rgba(163, 230, 53, 0.28),
+        0 0 32px -12px rgba(163, 230, 53, 0.36);
+    --tpl-glare: rgba(255, 255, 255, 0.14);
+}
+
+.swb-template-card::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: 6;
+    border-radius: inherit;
+    pointer-events: none;
+    background: radial-gradient(280px circle at var(--card-gx) var(--card-gy), var(--tpl-glare), transparent 60%);
+    opacity: var(--card-hover, 0);
+    transition: opacity 220ms ease;
+}
+
+.swb-template-card:hover {
+    border-color: rgba(163, 230, 53, 0.45);
+    transform: perspective(960px) rotateX(var(--card-rx)) rotateY(var(--card-ry)) translate3d(0, -6px, 0);
+    box-shadow: var(--tpl-shadow-hover);
+    z-index: 5;
+}
+
+.swb-template-card[data-selected="true"] {
+    border-color: rgba(163, 230, 53, 0.72);
+    box-shadow:
+        var(--tpl-bevel),
+        0 18px 40px -20px rgba(0, 0, 0, 0.8),
+        0 0 0 1px rgba(163, 230, 53, 0.34),
+        0 0 26px -10px rgba(163, 230, 53, 0.36);
+}
+
+/* 100% 完整画面展示：取消强制 16:9 裁切，保留自然比例 */
+.swb-template-card .swb-template-cover {
+    position: relative;
+    width: 100%;
+    aspect-ratio: auto;
+    overflow: hidden;
+    background: #101216;
+}
+
+.swb-template-card .swb-template-cover img,
+.swb-template-card .swb-template-cover video {
+    display: block;
+    width: 100%;
+    height: auto;
+    max-width: 100%;
+    object-fit: contain;
+    image-rendering: -webkit-optimize-contrast;
+    transform-origin: center center;
+    transition: transform 420ms cubic-bezier(0.22, 1, 0.36, 1), filter 300ms ease;
+}
+
+.swb-template-card:hover .swb-template-cover img {
+    transform: scale(1.028);
+    filter: brightness(1.04) contrast(1.03);
+}
+
+/* 左上角爆款毛玻璃微角标（不遮挡人物面部） */
+.swb-template-viral-badge {
+    position: absolute;
+    top: 10px;
+    left: 10px;
+    z-index: 3;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 3px 9px;
+    border-radius: 999px;
+    border: 1px solid rgba(255, 255, 255, 0.22);
+    background:
+        linear-gradient(120deg, rgba(37, 244, 238, 0.2), rgba(12, 14, 18, 0.72) 45%, rgba(254, 44, 85, 0.2));
+    backdrop-filter: blur(12px) saturate(150%);
+    -webkit-backdrop-filter: blur(12px) saturate(150%);
+    color: #f8fafc;
+    font-size: 10.5px;
+    font-weight: 600;
+    letter-spacing: 0.025em;
+    box-shadow: 0 6px 18px -6px rgba(0, 0, 0, 0.65);
+    pointer-events: none;
+}
+
+.swb-template-viral-dot {
+    width: 5px;
+    height: 5px;
+    border-radius: 999px;
+    background: linear-gradient(135deg, #25f4ee, #fe2c55);
+    box-shadow: 0 0 8px rgba(254, 44, 85, 0.85);
+}
+
+/* 彻底重构悬浮层：仅底部浮起精致毛玻璃 Dock，上方画面保持 100% 通透清晰 */
+.swb-template-card .swb-template-hover {
+    position: absolute;
+    inset: auto 0 0 0;
+    z-index: 4;
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-end;
+    gap: 0;
+    padding: 28px 10px 10px;
+    background: linear-gradient(180deg, rgba(8, 10, 14, 0) 0%, rgba(8, 10, 14, 0.34) 48%, rgba(8, 10, 14, 0.72) 100%);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 240ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.swb-template-card:hover .swb-template-hover,
+.swb-template-card:focus-within .swb-template-hover {
+    opacity: 1;
+}
+
+.swb-template-hover-dock {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 11px 12px;
+    border-radius: 13px;
+    border: 1px solid rgba(255, 255, 255, 0.17);
+    background: rgba(12, 14, 19, 0.68);
+    backdrop-filter: blur(20px) saturate(165%);
+    -webkit-backdrop-filter: blur(20px) saturate(165%);
+    box-shadow:
+        inset 0 1px 0 rgba(255, 255, 255, 0.18),
+        0 14px 32px -12px rgba(0, 0, 0, 0.78);
+    transform: translateY(10px);
+    transition: transform 280ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.swb-template-card:hover .swb-template-hover-dock,
+.swb-template-card:focus-within .swb-template-hover-dock {
+    transform: translateY(0);
+}
+
+.swb-template-hover-tip {
+    display: flex;
+    align-items: flex-start;
+    gap: 5px;
+    padding: 5px 8px;
+    border-radius: 8px;
+    border: 1px solid rgba(37, 244, 238, 0.22);
+    background: linear-gradient(100deg, rgba(37, 244, 238, 0.12), rgba(254, 44, 85, 0.09));
+    color: #f1f5f9;
+    font-size: 10.5px;
+    line-height: 1.45;
+}
+
+.swb-template-hover-tip svg {
+    flex: none;
+    margin-top: 2px;
+    color: #a3e635;
+}
+
+.swb-template-card .swb-template-hover p {
+    margin: 0;
+    color: rgba(241, 245, 249, 0.92);
+    font-size: 12px;
+    line-height: 1.48;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+}
+
+.swb-template-card .swb-template-use {
+    position: relative;
+    overflow: hidden;
+    align-self: stretch;
+    justify-content: center;
+    gap: 6px;
+    height: 32px;
+    padding: 0 14px;
+    border-radius: 10px;
+    border: 1px solid rgba(255, 255, 255, 0.32);
+    background: linear-gradient(135deg, #c6f95c 0%, #9ce830 58%, #85d41f 100%);
+    color: #0b1104;
+    font-size: 12.5px;
+    font-weight: 700;
+    letter-spacing: 0.015em;
+    box-shadow:
+        inset 0 1px 0 rgba(255, 255, 255, 0.65),
+        0 8px 20px -8px rgba(163, 230, 53, 0.72);
+}
+
+.swb-template-card .swb-template-use::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(108deg, transparent 20%, rgba(255, 255, 255, 0.55) 50%, transparent 80%);
+    transform: translateX(-115%);
+    transition: transform 640ms cubic-bezier(0.22, 1, 0.36, 1);
+    pointer-events: none;
+}
+
+.swb-template-card:hover .swb-template-use::before {
+    transform: translateX(115%);
+}
+
+.swb-template-card .swb-template-use .swb-use-arrow {
+    transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.swb-template-card:hover .swb-template-use .swb-use-arrow {
+    transform: translate(2px, -2px);
+}
+
+/* 卡片底部标题与分类芯片 */
+.swb-template-card .swb-template-meta {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 12px 14px;
+    border-top: 1px solid color-mix(in srgb, var(--tpl-border) 80%, transparent);
+    background: transparent;
+}
+
+.swb-template-card .swb-template-meta strong {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    font-family: "Longying Serif", "Source Han Serif SC", "Noto Serif SC", "PingFang SC", serif;
+    font-size: 14.5px;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+    color: var(--swb-text);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.swb-template-selected-dot {
+    flex: none;
+    width: 6px;
+    height: 6px;
+    border-radius: 999px;
+    background: #a3e635;
+    box-shadow: 0 0 8px rgba(163, 230, 53, 0.85);
+}
+
+.swb-template-card .swb-template-meta > span {
+    flex-shrink: 0;
+    padding: 2px 8px;
+    border-radius: 999px;
+    border: 1px solid rgba(127, 127, 127, 0.16);
+    background: rgba(127, 127, 127, 0.08);
+    font-family: "JetBrains Mono Variable", "JetBrains Mono", "PingFang SC", sans-serif;
+    font-size: 11px;
+    font-weight: 500;
+    color: var(--swb-muted);
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .swb-template-card,
+    .swb-template-card .swb-template-cover img,
+    .swb-template-card .swb-template-hover,
+    .swb-template-hover-dock,
+    .swb-template-card .swb-template-use::before,
+    .swb-template-card .swb-template-use .swb-use-arrow {
+        transition: none !important;
+        transform: none !important;
+    }
+    .swb-template-card:hover {
+        transform: none !important;
+    }
+    .swb-template-card::after {
+        display: none;
+    }
+}

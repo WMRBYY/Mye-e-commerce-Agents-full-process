@@ -69,9 +69,18 @@ export default function StudioAssetsPanel({ p, story, onBusy }: { p: ViralPlan; 
     };
     const missing = jobs.filter((job) => !isReady(job) && !isPending(job));
     let imageSlots = room.image;
-    const batch = missing.filter(({ kind }) => {
+    // Guarantee at least 1 image slot for a core scene reference when no scene image is ready or pending yet,
+    // so extra character sheets never crowd out the scene anchor image.
+    const hasSceneImage = jobs.some((job) => job.kind === "image" && job.asset.kind === "scene" && (isReady(job) || isPending(job)));
+    const reservedSceneJob = models.image && !hasSceneImage && imageSlots > 0
+        ? missing.find((job) => job.kind === "image" && job.asset.kind === "scene")
+        : undefined;
+    if (reservedSceneJob) imageSlots--;
+    const batch = missing.filter((job) => {
+        const { kind } = job;
         if (!models[kind]) return false;
         if (kind === "audio") return true;
+        if (job === reservedSceneJob) return true;
         if (imageSlots <= 0) return false;
         imageSlots--;
         return true;
@@ -276,7 +285,24 @@ export default function StudioAssetsPanel({ p, story, onBusy }: { p: ViralPlan; 
             </div>
         </header>
         {missing.length > batch.length && <p className="ss-asset-notice ss-asset-banner" role="status">部分资产超出视频模型的参考数量，或缺少生成模型。可调整模型、替换资产，或用已就绪的资产写分镜。</p>}
-        {currentCategory.id === "audio" && p.maxAudios === 0 && <p className="ss-asset-notice ss-asset-banner">当前视频模型不支持参考音频，生成或上传声音后可试听。</p>}
+        {p.maxAudios === 0 && jobs.some((job) => job.kind === "audio") && (
+            <div className="ss-asset-notice ss-asset-banner ss-voice-guard-banner" role="alert">
+                <span>当前视频模型不支持角色音色绑定，角色配音仅可试听、不会带入成片。</span>
+                {p.bestVoiceModel ? (
+                    <button
+                        type="button"
+                        className="ss-voice-switch-btn"
+                        disabled={busy}
+                        onClick={() => {
+                            const switched = p.switchToVoiceBindingModel(story.id);
+                            if (switched) message.success(`已切换至 ${switched.label}，角色声音已自动绑定`);
+                        }}
+                    >
+                        一键切换至 {p.bestVoiceModel.label} 锁定原声
+                    </button>
+                ) : null}
+            </div>
+        )}
         <div className="ss-asset-workbench">
             <section id="ss-asset-results" className="ss-asset-results" ref={resultsRef} tabIndex={-1} role="tabpanel" aria-labelledby={"ss-assets-tab-" + currentCategory.id}>
                 <div className="drama-filters ss-asset-filters" role="group" aria-label="按状态筛选">

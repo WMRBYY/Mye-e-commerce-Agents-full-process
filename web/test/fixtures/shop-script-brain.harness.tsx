@@ -412,3 +412,36 @@ test("灵犀中枢第 2 步展示黄金三秒与产品最佳出场策略分析",
     expect(patch).toHaveBeenCalledWith({ productEntryPace: "late" });
     expect(run).toHaveBeenCalledWith("story", expect.objectContaining({ productEntryPace: "late", storyRevision: "前3秒再抽象一点" }));
 });
+
+test("灵犀中枢第 1 步透传可操作错误并对历史媒介校验错误给出清晰重试引导", async () => {
+    const freeFormat = SCRIPT_FORMATS.find((item) => item.id === "free")!;
+    const pLegacy = plan({
+        error: "",
+        analysis: null,
+        fresh: false,
+        options: { ...DEFAULT_VIRAL_OPTIONS, studioFlow: true, studioChoices: { style: "science-commerce" } },
+        project: { id: "proj-c143", status: "failed", error: "请选择有效的画面媒介", parameters: { viral: { stage: "recognize" } } },
+    });
+    props = {
+        ...base(pLegacy),
+        state: { workspace: "script", publicConfig: { viralRecognizeCredits: 0.5, viralScriptCredits: 0.5 } } as Props["state"],
+        format: freeFormat,
+        view: 1,
+    };
+    await render();
+    const alert1 = document.querySelector<HTMLElement>('[role="alert"]');
+    expect(alert1).not.toBeNull();
+    expect(alert1!.textContent).not.toContain("商品识别还没完成，请重新识别。");
+    expect(alert1!.textContent).toContain("商品识别服务已升级修复（上次尝试未扣除积分）");
+    expect(button("重新识别").disabled).toBe(false);
+
+    // Actionable user/config errors must be surfaced verbatim instead of masked.
+    await render({
+        p: {
+            ...pLegacy,
+            project: { id: "proj-c143", status: "failed", error: "参考视频超过后台时长上限，请先裁剪", parameters: { viral: { stage: "recognize" } } },
+        } as Props["p"],
+    });
+    const alert2 = document.querySelector<HTMLElement>('[role="alert"]');
+    expect(alert2!.textContent).toBe("参考视频超过后台时长上限，请先裁剪");
+});

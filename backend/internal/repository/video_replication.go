@@ -177,6 +177,33 @@ func (r *Repository) ExpireVideoReplicationAnalysis(userID, id string) error {
 		Updates(map[string]any{"status": model.VideoReplicationStatusFailed, "stage": "分析中断", "error": "分析过程被中断（服务重启或超时），请重新分析", "analysis_lease_until": nil, "updated_at": now}).Error
 }
 
+func (r *Repository) ExpireStaleVideoReplicationAnalysis(userID, id string, staleBefore time.Time) error {
+	now := time.Now().UTC()
+	return r.db.Model(&model.VideoReplicationProject{}).
+		Where("id = ? AND user_id = ? AND status = ? AND updated_at < ?", id, userID, model.VideoReplicationStatusAnalyzing, staleBefore).
+		Updates(map[string]any{
+			"status":               model.VideoReplicationStatusFailed,
+			"stage":                "分析中断",
+			"error":                "分析过程被中断（服务升级或超时），剧情与资产已保留，请点击重新生成分镜",
+			"analysis_lease_until": nil,
+			"updated_at":           now,
+		}).Error
+}
+
+func (r *Repository) ExpireAllStaleVideoReplicationAnalyses(staleBefore time.Time) (int64, error) {
+	now := time.Now().UTC()
+	res := r.db.Model(&model.VideoReplicationProject{}).
+		Where("status = ? AND (analysis_lease_until IS NULL OR analysis_lease_until < ? OR updated_at < ?)", model.VideoReplicationStatusAnalyzing, now, staleBefore).
+		Updates(map[string]any{
+			"status":               model.VideoReplicationStatusFailed,
+			"stage":                "分析中断",
+			"error":                "分析过程被中断（服务升级或超时），剧情与资产已保留，请点击重新生成分镜",
+			"analysis_lease_until": nil,
+			"updated_at":           now,
+		})
+	return res.RowsAffected, res.Error
+}
+
 // UpdateVideoReplicationStoryboard 以分镜修订号做乐观锁。
 func (r *Repository) UpdateVideoReplicationStoryboard(userID, id string, revision int, storyboardJSON string) (bool, error) {
 	res := r.db.Model(&model.VideoReplicationProject{}).

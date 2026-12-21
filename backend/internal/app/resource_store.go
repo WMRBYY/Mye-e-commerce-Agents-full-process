@@ -70,7 +70,7 @@ func (s *Service) uploadResource(userID string, header *multipart.FileHeader, ki
 	if err != nil {
 		return nil, err
 	}
-	resource, stored, err := s.storeResource(userID, kind, header.Filename, mimeType, header.Size, width, height, durationMs, file, uploadKey, forceLocal)
+	resource, stored, err := s.storeUploadedResource(userID, kind, header.Filename, mimeType, header.Size, width, height, durationMs, file, uploadKey, forceLocal)
 	if err != nil {
 		s.releaseUserUploadQuota(userID, day, header.Size)
 	} else if stored {
@@ -84,7 +84,14 @@ func (s *Service) uploadResource(userID string, header *multipart.FileHeader, ki
 // UploadResourceFile 接收已完整落盘的本地文件（分片上传合并后调用）。
 // 它与 UploadResource 共享资源幂等、媒体探测、配额和持久化语义。
 func (s *Service) UploadResourceFile(userID string, fileName string, size int64, kind string, width int, height int, durationMs int64, file io.ReadSeeker, uploadIdentity ...string) (*model.Resource, error) {
-	return s.uploadResourceFile(userID, "", fileName, size, kind, width, height, durationMs, file, uploadIdentity...)
+	return s.uploadResourceFileWithMode(userID, "", fileName, size, kind, width, height, durationMs, file, false, uploadIdentity...)
+}
+
+// UploadResourceFileSync writes directly to configured object storage synchronously
+// instead of staging locally for background offload. Use for provider-bound media
+// (reference clips, tail frames, background plates) submitted immediately after save.
+func (s *Service) UploadResourceFileSync(userID string, fileName string, size int64, kind string, width int, height int, durationMs int64, file io.ReadSeeker, uploadIdentity ...string) (*model.Resource, error) {
+	return s.uploadResourceFileWithMode(userID, "", fileName, size, kind, width, height, durationMs, file, true, uploadIdentity...)
 }
 
 func (s *Service) UploadReservedResourceFile(userID, reservationID, fileName string, size int64, kind string, width, height int, durationMs int64, file io.ReadSeeker, uploadIdentity ...string) (*model.Resource, error) {
@@ -96,10 +103,24 @@ func (s *Service) UploadReservedResourceFile(userID, reservationID, fileName str
 			log.Printf("release upload session failed: %v", err)
 		}
 	}()
-	return s.uploadResourceFile(userID, reservationID, fileName, size, kind, width, height, durationMs, file, uploadIdentity...)
+	return s.uploadResourceFileWithMode(userID, reservationID, fileName, size, kind, width, height, durationMs, file, false, uploadIdentity...)
 }
 
-func (s *Service) uploadResourceFile(userID, reservationID, fileName string, size int64, kind string, width int, height int, durationMs int64, file io.ReadSeeker, uploadIdentity ...string) (*model.Resource, error) {
+// UploadReservedResourceFileSync is the synchronous object-storage variant of
+// UploadReservedResourceFile for server-generated reference clips consumed immediately.
+func (s *Service) UploadReservedResourceFileSync(userID, reservationID, fileName string, size int64, kind string, width, height int, durationMs int64, file io.ReadSeeker, uploadIdentity ...string) (*model.Resource, error) {
+	if reservationID == "" {
+		return nil, BadAuthRequest("上传会话不存在")
+	}
+	defer func() {
+		if err := s.ReleaseChunkUploadSession(userID, reservationID); err != nil {
+			log.Printf("release upload session failed: %v", err)
+		}
+	}()
+	return s.uploadResourceFileWithMode(userID, reservationID, fileName, size, kind, width, height, durationMs, file, true, uploadIdentity...)
+}
+
+func (s *Service) uploadResourceFileWithMode(userID, reservationID, fileName string, size int64, kind string, width int, height int, durationMs int64, file io.ReadSeeker, syncObject bool, uploadIdentity ...string) (*model.Resource, error) {
 	if file == nil || size <= 0 {
 		return nil, BadAuthRequest("请选择要上传的文件")
 	}
@@ -124,8 +145,12 @@ func (s *Service) uploadResourceFile(userID, reservationID, fileName string, siz
 		}
 		return s.retryStoredResource(userID, existing, kind, mimeType, size, file)
 	}
+	store := s.storeUploadedResource
+	if syncObject {
+		store = s.storeResource
+	}
 	if reservationID != "" {
-		resource, _, err := s.storeResource(userID, kind, fileName, mimeType, size, width, height, durationMs, file, uploadKey, false, reservationID)
+		resource, _, err := store(userID, kind, fileName, mimeType, size, width, height, durationMs, file, uploadKey, false, reservationID)
 		return resource, err
 	}
 	if normalizedReader, normalizedSize, normW, normH, changed := peekAndNormalizeJPEGUpload(file, size, mimeType); changed {
@@ -135,7 +160,7 @@ func (s *Service) uploadResourceFile(userID, reservationID, fileName string, siz
 	if err != nil {
 		return nil, err
 	}
-	resource, stored, err := s.storeResource(userID, kind, fileName, mimeType, size, width, height, durationMs, file, uploadKey, false)
+	resource, stored, err := store(userID, kind, fileName, mimeType, size, width, height, durationMs, file, uploadKey, false)
 	if err != nil {
 		s.releaseUserUploadQuota(userID, day, size)
 	} else if stored {
@@ -207,7 +232,7 @@ func (s *Service) storeFetchedResource(userID string, existing *model.Resource, 
 	if err != nil {
 		return nil, err
 	}
-	resource, stored, err := s.storeResource(userID, kind, fileName, mimeType, size, width, height, durationMs, bytes.NewReader(data), uploadKey, false)
+	resource, stored, err := s.storeResourceWithWriter(userID, kind, fileName, mimeType, size, width, height, durationMs, bytes.NewReader(data), uploadKey, false, s.storeResourceObject)
 	if err != nil {
 		s.releaseUserUploadQuota(userID, day, size)
 	} else if stored {
@@ -314,6 +339,71 @@ func (s *Service) openResourceRangeWithReader(userID string, resource *model.Res
 
 func (s *Service) storeResource(userID string, kind string, fileName string, mimeType string, size int64, width int, height int, durationMs int64, body io.Reader, uploadKey *string, forceLocal bool, reservationIDs ...string) (*model.Resource, bool, error) {
 	return s.storeResourceWithWriter(userID, kind, fileName, mimeType, size, width, height, durationMs, body, uploadKey, forceLocal, s.storeResourceObject, reservationIDs...)
+}
+
+func (s *Service) storeUploadedResource(userID string, kind string, fileName string, mimeType string, size int64, width int, height int, durationMs int64, body io.Reader, uploadKey *string, forceLocal bool, reservationIDs ...string) (*model.Resource, bool, error) {
+	return s.storeResourceWithWriter(userID, kind, fileName, mimeType, size, width, height, durationMs, body, uploadKey, forceLocal, s.storeUploadedResourceObject, reservationIDs...)
+}
+
+// storeUploadedResourceObject prioritizes instant local durability for large uploads
+// (and all videos) bound for platform object storage, enqueueing a background offload
+// job so the HTTP response does not block at 100% waiting on slow object-storage PUTs.
+// User-owned object storage is refused by localFallbackRefusal and remains synchronous.
+func (s *Service) storeUploadedResourceObject(resource *model.Resource, fileName string, body io.Reader) (string, error) {
+	if resource != nil && resource.Provider != "local" && (resource.Kind == "video" || resource.Size >= 2<<20) && s.localFallbackRefusal(resource) == nil {
+		now := time.Now()
+		localKey := localObjectKey(resource.UserID, resource.Kind, fileName, resource.MimeType, now)
+		localPath := filepath.Join(s.dataDir, "resources", filepath.FromSlash(localKey))
+		if err := writeLocalResourceObject(localPath, body); err != nil {
+			_ = os.Remove(localPath)
+			return "", err
+		}
+		info, statErr := os.Stat(localPath)
+		if statErr != nil || info.Size() != resource.Size {
+			_ = os.Remove(localPath)
+			if statErr != nil {
+				return "", statErr
+			}
+			return "", errors.New("本地暂存文件大小与资源记录不一致")
+		}
+		job := &model.ResourceOffloadJob{
+			ID:                     newID(),
+			UserID:                 resource.UserID,
+			ResourceID:             resource.ID,
+			Size:                   resource.Size,
+			LocalObjectKey:         localKey,
+			TargetProvider:         resource.Provider,
+			TargetEndpoint:         resource.Endpoint,
+			TargetBucket:           resource.Bucket,
+			TargetStorageSettingID: resource.StorageSettingID,
+			TargetObjectKey:        resource.ObjectKey,
+			Status:                 model.ResourceOffloadStatusPending,
+			NextAttemptAt:          now,
+			CreatedAt:              now,
+			UpdatedAt:              now,
+		}
+		if err := s.repo.UpsertResourceOffloadJob(job); err != nil {
+			// If offload job persistence is unavailable (e.g. minimal unit-test schema),
+			// fall back to synchronous object-storage upload from the staged file.
+			f, openErr := os.Open(localPath)
+			if openErr != nil {
+				_ = os.Remove(localPath)
+				return "", fmt.Errorf("登记对象存储补传任务失败：%w", err)
+			}
+			etag, uploadErr := s.storeResourceObject(resource, fileName, f)
+			_ = f.Close()
+			_ = os.Remove(localPath)
+			return etag, uploadErr
+		}
+		resource.Provider = "local"
+		resource.Endpoint = ""
+		resource.Bucket = ""
+		resource.StorageSettingID = ""
+		resource.ObjectKey = localKey
+		resource.ETag = ""
+		return "", nil
+	}
+	return s.storeResourceObject(resource, fileName, body)
 }
 
 // Preserve the storage boundary so callers can distinguish upload failures from database failures.

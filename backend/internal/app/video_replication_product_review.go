@@ -32,12 +32,14 @@ type videoReplicationProductReviewResult struct {
 
 func replicationIssuePriority(text string) int {
 	switch {
-	case strings.Contains(text, "数量不符"), strings.Contains(text, "数量不一致"), strings.Contains(text, "数量不匹配"):
-		return 4
+	case strings.Contains(text, "整体重画"), strings.Contains(text, "非替换场景"), strings.Contains(text, "背景"), strings.Contains(text, "场景"):
+		return 0
 	case strings.Contains(text, "旧实物残留"), strings.Contains(text, "原商品残留"), strings.Contains(text, "原实物"), strings.Contains(text, "原物仍"), strings.Contains(text, "仍是"), strings.Contains(text, "仍为"), strings.Contains(text, "旧商品"), strings.Contains(text, "旧物"), strings.Contains(text, "回变"):
 		return 0
-	case strings.Contains(text, "朝向"), strings.Contains(text, "方向"), strings.Contains(text, "出光"), strings.Contains(text, "光束"), strings.Contains(text, "出口"), strings.Contains(text, "功能演示"):
+	case strings.Contains(text, "核心动作"), strings.Contains(text, "动作形态"), strings.Contains(text, "遮挡"), strings.Contains(text, "朝向"), strings.Contains(text, "方向"), strings.Contains(text, "出光"), strings.Contains(text, "光束"), strings.Contains(text, "出口"), strings.Contains(text, "功能演示"):
 		return 1
+	case strings.Contains(text, "数量不符"), strings.Contains(text, "数量不一致"), strings.Contains(text, "数量不匹配"):
+		return 4
 	case text == "旧目标、部件或关联效果仍有残留", text == "画面存在替换偏差":
 		return 3
 	default:
@@ -160,7 +162,7 @@ func replicationReviewReferences(videoType string, assets []model.VideoReplicati
 func replacementReviewPrompt(scope string, labels, targets []string, w replicationReviewWindow) string {
 	return fmt.Sprintf(`前 %d 张图按顺序为 %v。其后每两张分别为原片和成片的同一相对时间段，按顺序共 %d 组。每张图为 3×3，逐行从左到右检查每一格。成片本次区间 %.3f 到 %.3f 秒，样本等距覆盖首尾。核对资料 %s。
 对 %v 中每个目标分别核对。检查原片中每个实例每次出现，含开头、切镜、转身、遮挡后重现、反射、特写、边缘及收尾。目标消失、只在一个镜头换对、错换无关对象、旧物回变或局部混合都不通过。原片与成片可能稍有错位，结合前后画面核对，动作相同不代表残留。框选只跟踪指定实例，其他未选对象保持原样。
-商品检查本体、拆出的部件、同款多件、桌上与手中、包装印刷、参数卡、旧商标和字幕。对照商品朝向、出光口、作用区域、图案主题与人物互动。保留功能演示不算残留；输出缺失、照搬原图案、口鼻侧移、反向投射均有偏差。模特含舞蹈转身重现，换脸只核对指定脸部，服饰核对正背面、衣袖与纹样，背景核对缝隙和倒影。未选类别不要求替换。
+商品检查本体、拆出的部件、同款多件、桌上与手中、包装印刷、参数卡、旧商标和字幕。对照商品朝向、出光口、作用区域、图案主题与人物互动。保留功能演示不算残留；输出缺失、照搬原图案、口鼻侧移、反向投射均有偏差。模特含舞蹈转身重现，换脸只核对指定脸部，服饰核对正背面、衣袖与纹样，背景核对缝隙和倒影。未选类别不要求替换，但必须同步核对两项硬约束：（1）非替换场景与人物一致性：除明确被选为替换目标的类别外，背景、家具/围栏/地垫/道具、无关人物、机位与构图须忠实保留原片；若非替换场景或人物被整体重画、严重漂移，判 X 并写“非替换场景/背景/人物被整体重画，与原片不符”；（2）核心动作形态与遮挡一致性：替换后的商品或人物须执行与原片一致的运动方向、幅度和遮挡/覆盖姿态（例如原片双耳向前合拢盖住眼睛再展开，而成片只原地上下扇动未盖眼），若核心动作丢失或变形，判 X 并写“核心动作形态与原片不符”。
 只返回 JSON {"targets":[{"target":"%s","compared":true,"sheets":["0011111X1"],"pairs":["0/0E 0/0E 1/1P 1/1P 1/1P 1/1P 1/1P 1/1A 1/1P"],"issues":[{"start":0.0,"end":0.2,"evidence":"具体可见的偏差"}]}]}。示例仅示格式，实际要逐目标各返回一项。sheets 必须有 %d 个字符串，每组严格 9 个字符，每格填 1 表示该目标所有可见实例均与新图一致，0 表示原片和成片均无该目标或均完全不可见，X 表示残留、误换、漏换或错误删除，? 表示看不清或无法确定。无法比较时 compared=false。每个 X 请给成片绝对秒数和简短证据，连续问题可合并，最多 8 条。无问题时 issues 为 []。`, len(labels), labels, w.Count, float64(w.Start)/1000, float64(w.End)/1000, scope, targets, targets[0], w.Count) + "\n" + replicationPairInstructions
 }
 

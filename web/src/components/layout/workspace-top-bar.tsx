@@ -71,7 +71,8 @@ export function WorkspaceTopBar({ sidebarOpen, onToggleSidebar, floating = false
             : "";
     const spaceLabel = [spaceTitle, spaceBalance, teamTotal].filter(Boolean).join(" ") + "，查看各空间额度";
     const sectionKey = workspacePageTitleKey(pathname);
-    const pageTitle = teamId ? scopedCredit?.name || "团队空间" : pathname === "/teams" ? "公司与团队" : sectionKey ? t(sectionKey) : brandName;
+    const isMarketingRoute = pathname === "/marketing" || pathname.startsWith("/marketing/") || /\/teams\/[^/]+\/marketing(?:\/|$)/.test(pathname);
+    const pageTitle = isMarketingRoute ? "营销工作台" : teamId ? scopedCredit?.name || "团队空间" : pathname === "/teams" ? "公司与团队" : sectionKey ? t(sectionKey) : brandName;
     const balance = availableMicrocredits === null ? "--" : (availableMicrocredits / 1_000_000).toLocaleString(currentLocale(), { maximumFractionDigits: 2 });
     const compact = useMediaQuery("(max-width: 640px)");
     const [utilitiesOpen, setUtilitiesOpen] = useState(false);

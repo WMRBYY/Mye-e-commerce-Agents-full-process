@@ -16,7 +16,7 @@ import (
 )
 
 const (
-	defaultZhiFuFMGateway = "https://payment-gateway.example.invalid/api"
+	defaultZhiFuFMGateway = "https://api-5a0zvlcbi80.zhifu.fm.it88168.com/api"
 	zhifuFMStartOrderPath = "/startOrder"
 	zhifuFMQRLifetime     = 10 * time.Minute
 )
@@ -245,6 +245,9 @@ func (p *ZhiFuFMProvider) DownloadTradeBill(context.Context, Config, time.Time) 
 
 func zhifuFMGateway(config Config) string {
 	g := strings.TrimSpace(config["gateway"])
+	if g == "" {
+		return defaultZhiFuFMGateway
+	}
 	return strings.TrimSuffix(g, "/")
 }
 

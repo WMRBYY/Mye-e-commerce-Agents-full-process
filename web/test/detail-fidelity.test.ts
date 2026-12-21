@@ -238,14 +238,14 @@ test("打包下载优先走 CDN 直下浏览器零压缩打包，非直连存储
     const { readZip } = await import("../src/lib/zip");
     const resources = await import("../src/services/api/resources");
     const { downloadEcommercePackage } = await import("../src/pages/ecommerce/export");
-    const dom = new Window({ url: "https://example.com/shop/detail" });
+    const dom = new Window({ url: "https://meiyeai.cn/shop/detail" });
     const prevDoc = Object.getOwnPropertyDescriptor(globalThis, "document");
     Object.defineProperty(globalThis, "document", { value: dom.document, configurable: true });
     const accessSpy = spyOn(resources, "getResourceAccess").mockImplementation(async (key) => ({
         resourceId: String(key).replace("resource:", ""),
         requestedVariant: "original",
         actualVariant: "original",
-        url: `https://cdn.example.com/${key}.png?sign=ok`,
+        url: `https://cdn.meiyeai.cn/${key}.png?sign=ok`,
         delivery: "cdn",
         issuedAt: new Date().toISOString(),
         expiresAt: new Date(Date.now() + 300_000).toISOString(),
@@ -299,7 +299,7 @@ test("长图下载走 CDN 直下并输出 1600px 2x 清晰度 JPEG，跨域失�
     const { spyOn } = await import("bun:test");
     const resources = await import("../src/services/api/resources");
     const { exportEcommerceLongImage } = await import("../src/pages/ecommerce/export");
-    const dom = new Window({ url: "https://example.com/shop/detail" });
+    const dom = new Window({ url: "https://meiyeai.cn/shop/detail" });
     const prevDoc = Object.getOwnPropertyDescriptor(globalThis, "document");
     const prevCreateImageBitmap = globalThis.createImageBitmap;
     Object.defineProperty(globalThis, "document", { value: dom.document, configurable: true });
@@ -307,7 +307,7 @@ test("长图下载走 CDN 直下并输出 1600px 2x 清晰度 JPEG，跨域失�
         resourceId: String(key).replace("resource:", ""),
         requestedVariant: "original",
         actualVariant: "original",
-        url: `https://cdn.example.com/${key}.png?sign=ok`,
+        url: `https://cdn.meiyeai.cn/${key}.png?sign=ok`,
         delivery: "cdn",
         issuedAt: new Date().toISOString(),
         expiresAt: new Date(Date.now() + 300_000).toISOString(),

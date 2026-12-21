@@ -27,6 +27,7 @@ const EcommerceAgentConfigPage = lazyAdminPage(() => import("@/pages/admin/ecomm
 const ShopWorkflowsPage = lazyAdminPage(() => import("@/pages/admin/shop-workflows-page"));
 const EcommerceFeaturesPage = lazyAdminPage(() => import("@/pages/admin/ecommerce-features-page"));
 const VideoReplicationAdminPage = lazyAdminPage(() => import("@/pages/admin/video-replication-page"));
+const MarketingWorkbenchAdminPage = lazyAdminPage(() => import("@/pages/admin/marketing-workbench-page"));
 const AnalyticsPage = lazyAdminPage(() => import("@/pages/admin/admin-route-pages").then((module) => ({ default: module.AnalyticsPage })));
 const TrafficPage = lazyAdminPage(() => import("@/pages/admin/traffic/traffic-page"));
 const AnnouncementsPage = lazyAdminPage(() => import("@/pages/admin/admin-route-pages").then((module) => ({ default: module.AnnouncementsPage })));
@@ -87,7 +88,7 @@ const EcommercePage = workspaceRoutePages.ecommerce;
 const ShopPage = workspaceRoutePages.shop;
 const ShopProjectEntry = lazy(() => import("@/pages/shop/shop-project-entry"));
 const DouyinPage = lazyAdminPage(() => import("@/pages/admin/douyin-page"));
-const ShopCanvasHomePage = lazy(() => import("@/pages/shop/shop-canvas-home"));
+const ShopCanvasHomePage = workspaceRoutePages.shopCanvas;
 const ImageWorkbenchPage = workspaceRoutePages.imageWorkbench;
 const VideoWorkbenchPage = workspaceRoutePages.videoWorkbench;
 const NotFound = preloadableLazy(() => import("@/pages/not-found"));
@@ -96,6 +97,7 @@ const SkillWorkbenchPage = workspaceRoutePages.skillWorkbench;
 const PluginsPage = workspaceRoutePages.plugins;
 const EagleLibraryPage = workspaceRoutePages.eagleLibrary;
 const TasksPage = workspaceRoutePages.tasks;
+const MarketingPage = workspaceRoutePages.marketing;
 const SettingsPage = workspaceRoutePages.settings;
 const ReferralPage = workspaceRoutePages.referral;
 const AdminReferralPage = lazyAdminPage(() => import("@/pages/admin/referral/referral-admin-page"));
@@ -224,6 +226,8 @@ const routes: RouteObject[] = [
                 ),
             },
             { path: "/assets", element: <RequireAuth>{deferred(<AssetsPage />)}</RequireAuth> },
+            { path: "/marketing", element: <RequireAuth>{deferred(<MarketingPage />)}</RequireAuth> },
+            { path: "/marketing/:tab", element: <RequireAuth>{deferred(<MarketingPage />)}</RequireAuth> },
             {
                 path: "/teams",
                 element: (
@@ -244,6 +248,8 @@ const routes: RouteObject[] = [
                     { path: "canvas", element: deferred(<CanvasPage />) },
                     { path: "canvas/:id", element: deferred(<CanvasProjectPage />, <CanvasRefreshShell />) },
                     { path: "assets", element: deferred(<AssetsPage />) },
+                    { path: "marketing", element: deferred(<MarketingPage />) },
+                    { path: "marketing/:tab", element: deferred(<MarketingPage />) },
                     { path: "members", element: deferred(<TeamMembersPage />) },
                     { path: "wallet", element: <RequireFeature feature="creditsEnabled">{deferred(<TeamWalletPage />)}</RequireFeature> },
                     { path: "*", element: deferred(<NotFound />) },
@@ -305,6 +311,8 @@ const routes: RouteObject[] = [
                     { path: "ecommerce/features", element: <EcommerceFeaturesPage /> },
                     { path: "video-agent", element: <Navigate to="/admin/video-agent/overview" replace /> },
                     { path: "video-agent/:section", element: <VideoReplicationAdminPage /> },
+                    { path: "marketing-workbench", element: <MarketingWorkbenchAdminPage /> },
+                    { path: "marketing", element: <Navigate to="/admin/marketing-workbench" replace /> },
                     { path: "ecommerce/video", element: <Navigate to="/admin/video-agent/overview" replace /> },
                     { path: "video-replication", element: <Navigate to="/admin/video-agent/overview" replace /> },
                     { path: "ecommerce/library", element: <EcommerceManagementPage /> },

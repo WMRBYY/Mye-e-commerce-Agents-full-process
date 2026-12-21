@@ -347,6 +347,11 @@ func writeFileAtomic(path string, data []byte) error {
 
 // OpenResourceThumbnail 打开服务器本地缩略图；文件丢失时把状态重置为未生成，由下次展示重新生成。
 func (s *Service) openResourceThumbnail(resource *model.Resource, small bool) (*ResourceStream, error) {
+	if strings.TrimSpace(resource.ThumbnailMimeType) == "" {
+		if fresh, err := s.repo.ResourceForUser(resource.UserID, resource.ID); err == nil && fresh != nil {
+			resource = fresh
+		}
+	}
 	path, err := s.resourceThumbnailPath(resource.ID, resource.ThumbnailMimeType)
 	if err != nil {
 		return nil, err
@@ -355,7 +360,7 @@ func (s *Service) openResourceThumbnail(resource *model.Resource, small bool) (*
 	if small {
 		path, mimeType, width, height, err = smallThumbnailFile(path, mimeType)
 		if err != nil {
-			if errors.Is(err, os.ErrNotExist) {
+			if errors.Is(err, os.ErrNotExist) && strings.TrimSpace(resource.ThumbnailMimeType) != "" {
 				_ = s.markResourceThumbnail(resource, "", "", 0, 0, 0)
 			}
 			return nil, err
@@ -363,7 +368,7 @@ func (s *Service) openResourceThumbnail(resource *model.Resource, small bool) (*
 	}
 	body, err := os.Open(path)
 	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
+		if errors.Is(err, os.ErrNotExist) && strings.TrimSpace(resource.ThumbnailMimeType) != "" {
 			s.markResourceThumbnail(resource, "", "", 0, 0, 0)
 		}
 		return nil, err

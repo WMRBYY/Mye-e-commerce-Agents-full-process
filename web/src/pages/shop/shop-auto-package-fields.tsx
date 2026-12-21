@@ -1,13 +1,14 @@
 import { Button, Input } from "antd";
-import { Check, Minus, Plus, ScanLine } from "lucide-react";
-import { useEffect, useState, type ReactNode } from "react";
+import { Check, ChevronDown, Minus, Plus, ScanLine, Sparkles } from "lucide-react";
+import { AnimatePresence, motion, useReducedMotion } from "motion/react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 
 import { CreditStar } from "@/components/ui/credit-star";
 import { Select } from "@/components/ui/base/select";
 import { AppModal } from "@/components/ui/product/app-modal";
 import { displayImageSizeChoices, formatCommerceCredits, imageSizeLabel, languages, options, platforms } from "@/pages/ecommerce/catalog";
 import type { EcommercePackageProduct, EcommercePackageSlot } from "@/services/api/ecommerce";
-import { resourceVariantUrl } from "@/services/api/resources";
 
 import "./shop-auto-package-fields.css";
 
@@ -84,7 +85,210 @@ type OutputControlsProps = {
     detailCountMode?: { automatic: boolean; onToggle: () => void };
     detailHint?: string;
     referenceScreens?: EcommercePackageSlot[];
+    referenceRatio?: string;
+    onReferenceRatioChange?: (value: string) => void;
+    allowCustomRatio?: boolean;
+    onInsertViralTip?: (text: string) => void;
 };
+
+const RATIO_META: Record<string, string> = {
+    "3:4": "竖屏详情 · 推荐",
+    "2:3": "经典长竖屏",
+    "9:16": "沉浸全屏",
+    "1:1": "均衡方图",
+    "4:5": "社媒竖屏",
+    "4:3": "轻横幅",
+    "3:2": "经典横幅",
+    "16:9": "宽屏展示",
+    original: "按参考原尺寸",
+};
+
+function ratioBoxDims(label: string, maxSide = 14) {
+    if (label === "original") return { w: 11, h: 14 };
+    const [w, h] = label.split(/[:x]/).map(Number);
+    if (!w || !h || w <= 0 || h <= 0) return { w: 12, h: 12 };
+    const shape = Math.max(w, h);
+    return { w: Math.max(5, Math.round((w / shape) * maxSide)), h: Math.max(5, Math.round((h / shape) * maxSide)) };
+}
+
+function ReferenceRatioPicker({
+    value,
+    available,
+    allowCustom,
+    onChange,
+}: {
+    value: string;
+    available: string[];
+    allowCustom?: boolean;
+    onChange: (next: string) => void;
+}) {
+    const reduced = useReducedMotion();
+    const [open, setOpen] = useState(false);
+    const triggerRef = useRef<HTMLButtonElement>(null);
+    const menuRef = useRef<HTMLDivElement>(null);
+    const [pos, setPos] = useState<{ top: number; left: number; width: number }>({ top: 0, left: 0, width: 224 });
+
+    const choices = useMemo(() => {
+        const list = displayImageSizeChoices(available).map((opt) => {
+            const label = String(opt.label);
+            return {
+                value: String(opt.value),
+                label,
+                tag: RATIO_META[label] || "模型预设比例",
+            };
+        });
+        if (allowCustom) {
+            list.push({ value: "original", label: "原屏比例", tag: RATIO_META.original });
+        }
+        return list;
+    }, [available, allowCustom]);
+
+    const current = choices.find((c) => c.value === value) || choices.find((c) => c.label === imageSizeLabel(value)) || choices[0];
+    const currentDims = ratioBoxDims(current?.value === "original" ? "original" : current?.label || "3:4", 13);
+
+    const updatePosition = () => {
+        const el = triggerRef.current;
+        if (!el) return;
+        const rect = el.getBoundingClientRect();
+        const width = Math.max(228, Math.round(rect.width));
+        const maxLeft = Math.max(12, window.innerWidth - width - 12);
+        const estimatedHeight = Math.min(340, choices.length * 46 + 44);
+        const openUp = rect.bottom + estimatedHeight > window.innerHeight - 12 && rect.top > estimatedHeight;
+        setPos({
+            left: Math.min(Math.max(12, rect.left), maxLeft),
+            top: openUp ? rect.top - estimatedHeight - 8 : rect.bottom + 8,
+            width,
+        });
+    };
+
+    useEffect(() => {
+        if (!open) return;
+        updatePosition();
+        const onPointerDown = (event: PointerEvent) => {
+            const target = event.target as Node;
+            if (!triggerRef.current?.contains(target) && !menuRef.current?.contains(target)) {
+                setOpen(false);
+            }
+        };
+        const onKeyDown = (event: KeyboardEvent) => {
+            if (event.key === "Escape") {
+                setOpen(false);
+                triggerRef.current?.focus();
+            }
+        };
+        const onViewport = () => updatePosition();
+        window.addEventListener("pointerdown", onPointerDown);
+        window.addEventListener("keydown", onKeyDown);
+        window.addEventListener("resize", onViewport);
+        window.addEventListener("scroll", onViewport, true);
+        return () => {
+            window.removeEventListener("pointerdown", onPointerDown);
+            window.removeEventListener("keydown", onKeyDown);
+            window.removeEventListener("resize", onViewport);
+            window.removeEventListener("scroll", onViewport, true);
+        };
+    }, [open, choices.length]);
+
+    if (!choices.length) return null;
+
+    return (
+        <>
+            <motion.button
+                ref={triggerRef}
+                type="button"
+                className="sap-ratio-picker-trigger"
+                data-open={open || undefined}
+                aria-label="选择生成比例"
+                aria-haspopup="listbox"
+                aria-expanded={open}
+                whileHover={reduced ? undefined : { y: -1 }}
+                whileTap={reduced ? undefined : { scale: 0.985 }}
+                transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
+                onClick={() => setOpen((prev) => !prev)}
+            >
+                <span className="sap-ratio-picker-sheen" aria-hidden="true" />
+                <span className="sap-ratio-picker-caption">生成比例</span>
+                <motion.span
+                    className="sap-ratio-picker-frame"
+                    aria-hidden="true"
+                    animate={reduced ? undefined : { width: currentDims.w, height: currentDims.h }}
+                    transition={{ type: "spring", stiffness: 460, damping: 32 }}
+                />
+                <strong className="sap-ratio-picker-value">{current?.label || "自动"}</strong>
+                <span className="sap-ratio-picker-tag">{current?.value === "original" ? "逐屏原尺寸" : "智能填充"}</span>
+                <motion.span className="sap-ratio-picker-chevron" aria-hidden="true" animate={{ rotate: open ? 180 : 0 }} transition={reduced ? { duration: 0 } : { type: "spring", stiffness: 420, damping: 30 }}>
+                    <ChevronDown size={14} />
+                </motion.span>
+            </motion.button>
+            {typeof document !== "undefined"
+                ? createPortal(
+                      <AnimatePresence>
+                          {open ? (
+                              <motion.div
+                                  ref={menuRef}
+                                  className="sap-ratio-picker-menu ms-scope"
+                                  role="listbox"
+                                  aria-label="详情图生成比例"
+                                  style={{ top: pos.top, left: pos.left, width: pos.width }}
+                                  initial={reduced ? { opacity: 1 } : { opacity: 0, y: -6, scale: 0.96 }}
+                                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                                  exit={reduced ? { opacity: 0 } : { opacity: 0, y: -5, scale: 0.97 }}
+                                  transition={{ duration: reduced ? 0 : 0.18, ease: [0.22, 1, 0.36, 1] }}
+                              >
+                                  <div className="sap-ratio-picker-menu-head">
+                                      <Sparkles size={12} aria-hidden="true" />
+                                      <span>智能适配填充 · 上下无接缝长图</span>
+                                  </div>
+                                  <div className="sap-ratio-picker-options">
+                                      {choices.map((item) => {
+                                          const active = current?.value === item.value;
+                                          const dims = ratioBoxDims(item.value === "original" ? "original" : item.label, 16);
+                                          return (
+                                              <motion.button
+                                                  key={item.value}
+                                                  type="button"
+                                                  role="option"
+                                                  aria-selected={active}
+                                                  className="sap-ratio-picker-option"
+                                                  data-active={active || undefined}
+                                                  whileHover={reduced ? undefined : { x: 2 }}
+                                                  whileTap={reduced ? undefined : { scale: 0.985 }}
+                                                  transition={{ duration: 0.14 }}
+                                                  onClick={() => {
+                                                      onChange(item.value);
+                                                      setOpen(false);
+                                                  }}
+                                              >
+                                                  {active ? (
+                                                      <motion.span
+                                                          layoutId="sap-ratio-picker-active-bg"
+                                                          className="sap-ratio-picker-active-bg"
+                                                          transition={reduced ? { duration: 0 } : { type: "spring", stiffness: 500, damping: 36 }}
+                                                      />
+                                                  ) : null}
+                                                  <span className="sap-ratio-picker-option-frame-wrap" aria-hidden="true">
+                                                      <span className="sap-ratio-picker-option-frame" style={{ width: dims.w, height: dims.h }} />
+                                                  </span>
+                                                  <span className="sap-ratio-picker-option-copy">
+                                                      <strong>{item.label}</strong>
+                                                      <small>{item.tag}</small>
+                                                  </span>
+                                                  <span className="sap-ratio-picker-option-check" aria-hidden="true">
+                                                      {active ? <Check size={14} strokeWidth={2.4} /> : null}
+                                                  </span>
+                                              </motion.button>
+                                          );
+                                      })}
+                                  </div>
+                              </motion.div>
+                          ) : null}
+                      </AnimatePresence>,
+                      document.body,
+                  )
+                : null}
+        </>
+    );
+}
 
 export function PackageOutputControls({
     platform,
@@ -104,6 +308,9 @@ export function PackageOutputControls({
     detailCountMode,
     detailHint,
     referenceScreens,
+    referenceRatio,
+    onReferenceRatioChange,
+    allowCustomRatio,
 }: OutputControlsProps) {
     const mainCount = showMain ? mainRatios.length : 0;
     const detailCount = showDetail ? detailRatios.length : 0;
@@ -127,30 +334,24 @@ export function PackageOutputControls({
             </div>
             {showMain ? <PackageOutputRow label="主图" preferredRatio="1:1" ratios={mainRatios} available={availableRatios} maximum={maxCount - detailCount} minimum={detailCount ? 0 : 1} locked={mainCountLocked} onChange={onMainRatiosChange} /> : null}
             {showDetail && referenceScreens ? (
-                <div className="sap-output-row sap-ratio-row">
-                    <strong className="sap-output-label">参考分屏</strong>
-                    <div className="sap-reference-analysis" aria-live="polite">
-                        <output>{referenceScreens.length ? `已识别 ${referenceScreens.length} 屏` : "待分析"}</output>
-                        <ol className="sap-reference-screens">
-                            {referenceScreens.map((slot, index) => {
-                                const screen = slot.referenceScreen;
-                                if (!screen?.width || !screen.height) return null;
-                                return (
-                                    <li key={`${screen.sourceResourceId}-${screen.screenIndex}`}>
-                                        <div className="sap-reference-crop" style={{ aspectRatio: `${screen.width}/${screen.height}` }}>
-                                            <img src={resourceVariantUrl(screen.sourceResourceId, "thumbnail")} alt={`参考第 ${index + 1} 屏`} style={{ transform: `translateY(-${screen.top * 100}%)` }} />
-                                        </div>
-                                        <span>
-                                            第 {index + 1} 屏 · {screen.width}:{screen.height}
-                                        </span>
-                                        <small>{slot.title}</small>
-                                    </li>
-                                );
-                            })}
-                        </ol>
-                        {detailHint ? <p className="sap-ratio-hint">{detailHint}</p> : null}
+                onReferenceRatioChange || detailHint ? (
+                    <div className="sap-output-row sap-ratio-row">
+                        <strong className="sap-output-label">生成比例</strong>
+                        <div className="sap-reference-analysis" aria-live="polite">
+                            {onReferenceRatioChange ? (
+                                <div className="sap-reference-toolbar">
+                                    <ReferenceRatioPicker
+                                        value={referenceRatio || availableRatios[0] || "auto"}
+                                        available={availableRatios}
+                                        allowCustom={allowCustomRatio}
+                                        onChange={onReferenceRatioChange}
+                                    />
+                                </div>
+                            ) : null}
+                            {detailHint ? <p className="sap-ratio-hint">{detailHint}</p> : null}
+                        </div>
                     </div>
-                </div>
+                ) : null
             ) : showDetail ? (
                 <PackageOutputRow
                     label="详情图"

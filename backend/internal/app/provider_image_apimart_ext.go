@@ -24,7 +24,16 @@ func isAPIMartExtImage(input canvasGenerationInput) bool {
 	if input.Mode != "image" || input.Config.InterfaceType != string(model.ChannelInterfaceOpenAIImage) || !strings.EqualFold(strings.TrimSpace(input.Config.Model), "gpt-image-2.5-ext") {
 		return false
 	}
-	return providerUsesConfiguredHost(input.Config.BaseURL, "CANVAS_APIMART_HOSTS")
+	endpoint, err := url.Parse(strings.TrimSpace(input.Config.BaseURL))
+	if err != nil {
+		return false
+	}
+	switch strings.ToLower(endpoint.Hostname()) {
+	case "api.apimart.ai", "apimart-egress.meiyeai.cn":
+		return true
+	default:
+		return false
+	}
 }
 
 var apimartExtRatios = []string{"1:1", "16:9", "9:16", "4:3", "3:4", "3:2", "2:3", "5:4", "4:5", "21:9"}

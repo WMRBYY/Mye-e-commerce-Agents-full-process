@@ -33,3 +33,8 @@ test("combined replacement still permits one visual target and rejects voice alo
     expect(replacementMaterialError(combination, [uploaded("voice_audio")])).toContain("请至少上传");
     expect(replacementMaterialError(combination, [])).toContain("请至少上传");
 });
+
+test("precise product and person modes lock aspect ratio to follow reference video", () => {
+    expect(replaceKindConfig("precise-product").canvas).toBe("resolution");
+    expect(replaceKindConfig("precise-person").canvas).toBe("resolution");
+});

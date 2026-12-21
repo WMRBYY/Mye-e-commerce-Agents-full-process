@@ -17,7 +17,7 @@ import (
 // 补传 worker：把本地兜底的生成作品上传到原定对象存储，成功后切换资源行。
 // 资源 ID 和访问链接不变；本地文件在切换后保留一段时间再删，避免打断正在进行的读取。
 const (
-	resourceOffloadInterval       = 30 * time.Second
+	resourceOffloadInterval       = 10 * time.Second
 	resourceOffloadBatch          = 10
 	resourceOffloadLease          = 15 * time.Minute
 	resourceOffloadUploadTimeout  = 10 * time.Minute
@@ -235,4 +235,52 @@ func (s *Service) logResourceOffload(job *model.ResourceOffloadJob, resource *mo
 	if logErr := s.LogAPICall(entry); logErr != nil {
 		slog.Warn("resource offload log failed", "jobId", job.ID, "error", logErr)
 	}
+}
+
+// ensureResourceOffloadedForProvider guarantees that a locally staged resource with a
+// pending/processing object-storage offload job finishes uploading before issuing a
+// provider-facing URL, preventing upstream providers from receiving non-extension proxy URLs.
+func (s *Service) ensureResourceOffloadedForProvider(ctx context.Context, resource *model.Resource) *model.Resource {
+	if resource == nil || resource.Provider != "local" || s.repo == nil {
+		return resource
+	}
+	if latest, err := s.repo.Resource(resource.ID); err == nil && latest != nil {
+		if latest.Provider != "local" {
+			return latest
+		}
+		resource = latest
+	}
+	owner := s.workerID
+	if owner == "" {
+		owner = "sync-" + newID()
+	}
+	job, err := s.repo.ClaimResourceOffloadJobByResourceID(resource.ID, owner, resourceOffloadLease)
+	if err != nil {
+		slog.Warn("provider sync offload claim failed", "resourceId", resource.ID, "error", err)
+		return resource
+	}
+	if job != nil {
+		uploadCtx, cancel := context.WithTimeout(ctx, 45*time.Second)
+		s.processResourceOffloadJob(uploadCtx, job, owner, map[string]bool{})
+		cancel()
+	} else {
+		existing, lookupErr := s.repo.ResourceOffloadJobByResourceID(resource.ID)
+		if lookupErr == nil && existing != nil && existing.Status == model.ResourceOffloadStatusProcessing {
+			deadline := time.Now().Add(30 * time.Second)
+			for time.Now().Before(deadline) && ctx.Err() == nil {
+				time.Sleep(250 * time.Millisecond)
+				if latest, rErr := s.repo.Resource(resource.ID); rErr == nil && latest != nil && latest.Provider != "local" {
+					return latest
+				}
+				cur, jErr := s.repo.ResourceOffloadJobByResourceID(resource.ID)
+				if jErr != nil || cur == nil || cur.Status != model.ResourceOffloadStatusProcessing {
+					break
+				}
+			}
+		}
+	}
+	if latest, rErr := s.repo.Resource(resource.ID); rErr == nil && latest != nil {
+		return latest
+	}
+	return resource
 }

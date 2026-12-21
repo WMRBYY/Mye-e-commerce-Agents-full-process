@@ -22,6 +22,7 @@ import { ApiError } from "@/services/api/request";
 import { useUserStore } from "@/stores/use-user-store";
 import { CreationProcessOverlay } from "./creation-process-overlay";
 import { AppModal } from "@/components/ui/product/app-modal/app-modal";
+import { VideoPromptMentionText, type VideoPromptMentionItem } from "@/components/video-prompt-mention-text";
 import "./ecommerce-work.css";
 
 function isLoginRequired(error: unknown) {
@@ -337,7 +338,30 @@ export default function TemplateWorkPage() {
                             }
                         >
                             <p className="ecw-model-label">{template.ecommerce.model}</p>
-                            <p className="ecw-prompt">{template.ecommerce.prompt}</p>
+                            <p className="ecw-prompt" style={{ lineHeight: 1.72 }}>
+                                <VideoPromptMentionText
+                                    text={template.ecommerce.prompt}
+                                    items={[
+                                        ...template.ecommerce.referenceResourceIds.map(
+                                            (url, index): VideoPromptMentionItem => ({
+                                                label: `图片${index + 1}`,
+                                                kind: "image",
+                                                thumbUrl: canvasTemplateMediaUrl(url),
+                                                mediaUrl: canvasTemplateMediaUrl(url),
+                                            }),
+                                        ),
+                                        ...(template.ecommerce.referenceVideoResourceId
+                                            ? [
+                                                  {
+                                                      label: "视频1",
+                                                      kind: "video" as const,
+                                                      mediaUrl: canvasTemplateMediaUrl(template.ecommerce.referenceVideoResourceId),
+                                                  },
+                                              ]
+                                            : []),
+                                    ]}
+                                />
+                            </p>
                         </AppModal>
                     </>
                 ) : null}

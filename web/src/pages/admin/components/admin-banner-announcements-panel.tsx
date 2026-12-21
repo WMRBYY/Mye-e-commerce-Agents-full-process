@@ -14,6 +14,8 @@ import { AdminDataTable } from "./admin-ui";
 import { AdminFieldTag, AdminRecordCell, AdminRecordTime } from "../ui/record";
 import { BannerNoticeTypeSelector } from "./banner-notice-type-selector";
 import { BannerNoticePreview, BannerTitleEditor } from "./banner-title-editor";
+import { clearBannerDismissal } from "@/components/layout/banner-announcements-slider";
+import { useUserStore } from "@/stores/use-user-store";
 import { Select } from "@/components/ui/base/select";
 
 type FormValues = {
@@ -29,6 +31,7 @@ type BannerDialog = { mode: "create" } | { mode: "edit"; banner: BannerAnnouncem
 export default function AdminBannerAnnouncementsPanel({ createOpen, onCreateOpenChange }: { createOpen: boolean; onCreateOpenChange: (open: boolean) => void }) {
     const { message, modal } = App.useApp();
     const queryClient = useQueryClient();
+    const userId = useUserStore((state) => state.user?.id);
     const [form] = Form.useForm<FormValues>();
     const linkValue = Form.useWatch("link", form);
     const [banners, setBanners] = useState<BannerAnnouncement[]>([]);
@@ -125,6 +128,7 @@ export default function AdminBannerAnnouncementsPanel({ createOpen, onCreateOpen
         try {
             await deleteAdminBanner(id);
             message.success("常驻通知已删除");
+            clearBannerDismissal(userId);
             void queryClient.invalidateQueries({ queryKey: ["active-banner-announcements"] });
             void reload(page, pageSize);
         } catch (error) {
@@ -145,6 +149,7 @@ export default function AdminBannerAnnouncementsPanel({ createOpen, onCreateOpen
                 endsAt: banner.endsAt,
             });
             message.success(nextStatus ? "常驻通知已启用" : "常驻通知已禁用");
+            clearBannerDismissal(userId);
             void queryClient.invalidateQueries({ queryKey: ["active-banner-announcements"] });
             void reload(page, pageSize);
         } catch (error) {
@@ -189,6 +194,7 @@ export default function AdminBannerAnnouncementsPanel({ createOpen, onCreateOpen
             }
             setDialog(null);
             form.resetFields();
+            clearBannerDismissal(userId);
             void queryClient.invalidateQueries({ queryKey: ["active-banner-announcements"] });
             void reload(1, pageSize);
         } catch (error) {

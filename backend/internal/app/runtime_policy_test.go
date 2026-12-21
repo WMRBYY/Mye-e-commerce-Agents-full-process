@@ -184,10 +184,8 @@ func TestResumableVideoDeadlineUsesResolvedSystemChannelProtocol(t *testing.T) {
 }
 
 func TestResumableAPIMartImageDeadlineKeepsOriginalTask(t *testing.T) {
-	t.Setenv("CANVAS_APIMART_HOSTS", "127.0.0.1")
-	t.Setenv("CANVAS_ALLOWED_PRIVATE_UPSTREAM_HOSTS", "127.0.0.1")
 	svc := &Service{}
-	input, err := json.Marshal(canvasGenerationInput{Mode: "image", Config: providerConfig{BaseURL: "http://127.0.0.1:9000/v1", InterfaceType: string(model.ChannelInterfaceOpenAIImage), Model: "gpt-image-2"}})
+	input, err := json.Marshal(canvasGenerationInput{Mode: "image", Config: providerConfig{BaseURL: "https://api.apimart.ai/v1", InterfaceType: string(model.ChannelInterfaceOpenAIImage), Model: "gpt-image-2"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -311,3 +309,4 @@ func TestBriaUnknownStatusHasShortSynchronizationWindow(t *testing.T) {
 		t.Fatal("other providers retain their existing synchronization window")
 	}
 }
+

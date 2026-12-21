@@ -884,6 +884,7 @@ func (s *Service) validateEcommerceWorkbenchPlan(userID string, input canvasGene
 	if err := ecommerceParseJSON(stringValue(result["text"]), &plan); err != nil {
 		return err
 	}
+	sanitizeEcommercePlanWatermarks(&plan)
 	if draft.AutoPackage != nil && draft.AutoPackage.ReferenceTaskID != "" {
 		plan.ReferenceSummary = draft.AutoPackage.ReferenceSummary
 		plan.VisualStrategy = draft.AutoPackage.ReferenceSummary
@@ -901,15 +902,23 @@ func (s *Service) validateEcommerceWorkbenchPlan(userID string, input canvasGene
 	if plan.ConfirmedFacts == nil || plan.UncertainFacts == nil || plan.QualityChecks == nil {
 		return BadAuthRequest("策划结果缺少事实或质检列表")
 	}
+	freeDetailV2 := ecommerceFreeDetail(draft) && intValue(input.Metadata["ecommerceFreeDetailQualityVersion"]) == 2 && !partial
+	var freeDetailPageErrs []error
 	inferred := []string{}
 	for i := range plan.Images {
 		image := &plan.Images[i]
 		image.Ratio, image.Resolution = draft.Ratio, draft.Resolution
 		applyEcommercePackageSlot(draft, image, resumeAfter+i)
+		copySlotFailed := false
 		if err := applyFreeDetailCopySlots(draft, input.Metadata, image, resumeAfter+i); err != nil {
-			return err
+			if freeDetailV2 {
+				freeDetailPageErrs = append(freeDetailPageErrs, err)
+				copySlotFailed = true
+			} else {
+				return err
+			}
 		}
-		if ecommerceReferenceDetail(draft) {
+		if usesReferenceTextOverlay(draft, image.Ratio, image.ReferenceScreen) {
 			clearReferenceProductMarks(image)
 			if err := validateReferenceCopy(draft, *image, resumeAfter+i); err != nil {
 				return err
@@ -937,7 +946,11 @@ func (s *Service) validateEcommerceWorkbenchPlan(userID string, input canvasGene
 		}
 		image.TaskID, image.ManualPrompt = "", false
 		if err := validateEcommerceFreeDetailPage(draft, *image, resumeAfter+i); err != nil {
-			return err
+			if freeDetailV2 {
+				freeDetailPageErrs = append(freeDetailPageErrs, err)
+			} else {
+				return err
+			}
 		}
 		if image.ReferenceScreen != nil {
 			image.ReferenceScreen.ResourceID = ""
@@ -952,7 +965,7 @@ func (s *Service) validateEcommerceWorkbenchPlan(userID string, input canvasGene
 			return BadAuthRequest("策划图片类型与本轮请求不一致")
 		}
 		image.Platform, image.Language, image.ImageModel = draft.Platform, draft.Language, draft.ImageModel
-		if (ecommerceFreeDetail(draft) && image.ProductView == "none") || (draft.ReferenceMode == "detail" && image.ReferenceScreen != nil && image.ReferenceScreen.ProductView == "none") {
+		if (ecommerceFreeDetail(draft) && image.ProductView == "none") || (draft.ReferenceMode == "detail" && referenceScreenHidesProduct(draft, image)) {
 			image.Prompt = strings.TrimSpace(strings.ReplaceAll(image.Prompt, ecommerceProductAnchor, ""))
 		} else if !strings.Contains(image.Prompt, ecommerceProductAnchor) {
 			image.Prompt = ecommerceProductAnchor + ", " + image.Prompt
@@ -990,19 +1003,27 @@ func (s *Service) validateEcommerceWorkbenchPlan(userID string, input canvasGene
 			component := strings.TrimSpace(image.InformationComponent)
 			if strict && !regexp.MustCompile(`^(卖点总览|标题导语|细节放大窗|场景注释|侧栏目录|规格卡|步骤编号|双栏对照|图标组|买家实拍拼贴|买家分享|实拍拼贴|留白收束|无文字陈列)[｜|:：].{8,}`).MatchString(component) {
 				if ecommerceFreeDetail(draft) && intValue(input.Metadata["ecommerceFreeDetailQualityVersion"]) == 2 {
-					return fmt.Errorf("%w：第%d屏informationComponent缺少合法分类或具体版式说明（%q）", errFreeDetailQuality, i+1, component)
+					compErr := fmt.Errorf("%w：第%d屏informationComponent缺少合法分类或具体版式说明（%q）", errFreeDetailQuality, i+1, component)
+					if freeDetailV2 {
+						freeDetailPageErrs = append(freeDetailPageErrs, compErr)
+					} else {
+						return compErr
+					}
+				} else {
+					return BadAuthRequest("详情页缺少具体的信息组件与版式设计，请由 Agent 补全后再试")
 				}
-				return BadAuthRequest("详情页缺少具体的信息组件与版式设计，请由 Agent 补全后再试")
 			}
 		}
 		noText := !ecommercePlanImageAllowsText(draft, image.ImageType)
-		if ecommerceReferenceDetail(draft) && len(image.ReferenceScreen.TextRegions) == 0 {
+		if usesReferenceTextOverlay(draft, image.Ratio, image.ReferenceScreen) && len(image.ReferenceScreen.TextRegions) == 0 {
 			noText = true
 		}
 		if noText {
 			image.Copy = ""
 		} else if strings.TrimSpace(image.Copy) == "" {
-			return errEcommercePlanningCopyMissing
+			if !copySlotFailed {
+				return errEcommercePlanningCopyMissing
+			}
 		} else if ecommerceConsumerCopyHasDirections(image.Copy) {
 			return BadAuthRequest("策划结果把镜头或排版说明写进了消费者文案，请重新策划")
 		}
@@ -1085,8 +1106,9 @@ func (s *Service) validateEcommerceWorkbenchPlan(userID string, input canvasGene
 		if partial {
 			return fmt.Errorf("%w：等待整套策划完成", errFreeDetailQuality)
 		}
+		setErr := errors.Join(freeDetailPageErrs...)
 		if err := validateFreeDetailQuality(draft, plan); err != nil {
-			return err
+			setErr = errors.Join(setErr, err)
 		}
 		if version := intValue(input.Metadata["ecommerceFreeDetailMerchandisingVersion"]); version > 0 {
 			err := validateFreeDetailMerchandising(draft, plan)
@@ -1098,18 +1120,21 @@ func (s *Service) validateEcommerceWorkbenchPlan(userID string, input canvasGene
 				err = errors.Join(err, validateDetailCategoryShots(draft, plan))
 			}
 			if err != nil {
-				return err
+				setErr = errors.Join(setErr, err)
 			}
 		}
 		if err := validateFreeDetailNovelty(plan, input.Metadata["ecommerceFreeDetailRecentPlans"]); err != nil {
-			return err
+			setErr = errors.Join(setErr, err)
 		}
 		if productDriven, _ := input.Metadata["ecommerceFreeDetailProductDriven"].(bool); productDriven {
 			if len([]rune(strings.TrimSpace(plan.DesignDirection))) < 12 {
-				return fmt.Errorf("%w：designDirection 须说明本商品的受众、购买问题与设计依据", errFreeDetailQuality)
+				setErr = errors.Join(setErr, fmt.Errorf("%w：designDirection 须说明本商品的受众、购买问题与设计依据", errFreeDetailQuality))
 			}
 		} else if direction := stringValue(input.Metadata["ecommerceFreeDetailDirection"]); direction != "" {
 			plan.DesignDirection = direction
+		}
+		if setErr != nil {
+			return setErr
 		}
 		for i := range plan.Images {
 			plan.Images[i].DisplayAssignment = freeDetailShotPrompt(plan.Images[i])
@@ -1118,7 +1143,7 @@ func (s *Service) validateEcommerceWorkbenchPlan(userID string, input canvasGene
 			if plan.Images[i].Goal == "" {
 				plan.Images[i].Goal = plan.Images[i].PerformanceAngle
 			}
-			if plan.Images[i].Fidelity == "" {
+			if plan.Images[i].Fidelity == "" && plan.Images[i].FreeDetailShot != nil {
 				plan.Images[i].Fidelity = ecommerceProductAnchor + "；" + plan.Images[i].FreeDetailShot.Evidence
 			}
 		}

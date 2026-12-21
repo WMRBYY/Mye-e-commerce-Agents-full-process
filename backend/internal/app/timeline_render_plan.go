@@ -55,12 +55,17 @@ type renderProject struct {
 	Width  int `json:"width,omitempty"`
 	Height int `json:"height,omitempty"`
 	// Fit 是画面适配输出画幅的方式：auto（默认，见 renderSegmentFit）、pad（留边）、crop（裁切铺满）。
-	Fit               string `json:"fit,omitempty"`
-	PreserveDisplayAspect bool `json:"preserveDisplayAspect,omitempty"`
+	Fit                   string `json:"fit,omitempty"`
+	PreserveDisplayAspect bool   `json:"preserveDisplayAspect,omitempty"`
+	TargetFPS             int    `json:"targetFps,omitempty"`
 	BurnSubtitleStyle string `json:"burnSubtitleStyle,omitempty"`
 	BurnSubtitleFont  string `json:"burnSubtitleFont,omitempty"`
 	// BurnText 携带爆款策划的字体排版方案和花字；字幕文字仍来自 subtitle 片段。
-	BurnText *ViralCaptionPlan `json:"burnText,omitempty"`
+	BurnText     *ViralCaptionPlan `json:"burnText,omitempty"`
+	BGMMode       string            `json:"bgmMode,omitempty"`
+	BGMResourceID string            `json:"bgmResourceId,omitempty"`
+	Loudnorm      bool              `json:"loudnorm,omitempty"`
+	WhisperAlign  bool              `json:"whisperAlign,omitempty"`
 }
 
 type renderSource struct {
@@ -71,9 +76,10 @@ type renderSource struct {
 	// HasAudio 由 ffprobe 探测得到；无音轨的媒体改为静音源，避免 map 失败。
 	HasAudio bool
 	// Width/Height 是来源画面的显示尺寸（探测优先，其次资源记录）；0 表示未知，按留边处理。
-	Width     int
-	Height    int
-	FrameRate string
+	Width      int
+	Height     int
+	DurationMs int64
+	FrameRate  string
 	// AIGC 是来源文件容器里原有的 AIGC 隐式标识（原样字符串），没有时为空。
 	AIGC string
 }
@@ -94,12 +100,16 @@ type renderPlan struct {
 	AudioOverlays   []renderSegment
 	SubtitleSRT     string
 	SubtitleASSPath string
+	BGMPath         string
+	BGMVolume       float64
+	Loudnorm        bool
 	HasMedia        bool
 	Width           int
 	Height          int
 	// Fit 是归一化后的适配模式（auto/pad/crop）。
-	Fit string
+	Fit                   string
 	PreserveDisplayAspect bool
+	TargetFPS             int
 	// PropagateID 写入成片 AIGC 标识的传播内容编号，取渲染任务 ID。
 	PropagateID string
 }
@@ -146,6 +156,8 @@ func buildRenderPlan(project renderProject) renderPlan {
 
 	plan := renderPlan{SubtitleSRT: buildRenderSubtitleSRT(project), AudioOverlays: overlays, Width: renderWidth, Height: renderHeight, Fit: normalizeRenderFit(project.Fit)}
 	plan.PreserveDisplayAspect = project.PreserveDisplayAspect && plan.Fit == renderFitPad
+	plan.TargetFPS = project.TargetFPS
+	plan.Loudnorm = project.Loudnorm
 	if project.Width >= 16 && project.Height >= 16 && project.Width <= 4096 && project.Height <= 4096 {
 		// libx264 yuv420p 要求偶数尺寸。
 		plan.Width, plan.Height = project.Width&^1, project.Height&^1
@@ -209,11 +221,19 @@ func buildRenderSubtitleSRT(project renderProject) string {
 }
 
 const (
-	renderWidth      = 1920
-	renderHeight     = 1080
-	renderFPS        = 30
-	renderSampleRate = 44100
+	renderWidth           = 1920
+	renderHeight          = 1080
+	renderFPS             = 30
+	douyinSmoothTargetFPS = 60
+	renderSampleRate      = 44100
 )
+
+func resolveComposeTargetFPS(sourceFPS float64) int {
+	if target := replicationTargetFPS(sourceFPS); target >= douyinSmoothTargetFPS {
+		return target
+	}
+	return douyinSmoothTargetFPS
+}
 
 func (plan renderPlan) size() (int, int) {
 	if plan.Width > 0 && plan.Height > 0 {
@@ -222,9 +242,46 @@ func (plan renderPlan) size() (int, int) {
 	return renderWidth, renderHeight
 }
 
+func replicationTargetFPS(sourceFPS float64) int {
+	switch {
+	case sourceFPS >= 55:
+		return 60
+	case sourceFPS >= 45:
+		return 50
+	case sourceFPS >= 28:
+		return 30
+	default:
+		return 0
+	}
+}
+
+func parseFrameRateValue(rate string) float64 {
+	rate = strings.TrimSpace(rate)
+	if rate == "" {
+		return 0
+	}
+	if numStr, denStr, ok := strings.Cut(rate, "/"); ok {
+		num, errN := strconv.ParseFloat(numStr, 64)
+		den, errD := strconv.ParseFloat(denStr, 64)
+		if errN != nil || errD != nil || den <= 0 || num <= 0 {
+			return 0
+		}
+		return num / den
+	}
+	val, err := strconv.ParseFloat(rate, 64)
+	if err != nil || val <= 0 {
+		return 0
+	}
+	return val
+}
+
 // frameRate 保留一致的视频源帧率，避免把原生 24 fps 片段补重复帧成 30 fps。
+// 若显式设置了 TargetFPS（如复刻匹配原片 60fps），优先使用目标帧率。
 // 图片、黑场和未知值不参与选择；混合已知帧率或全部未知时沿用 30 fps 的合成策略。
 func (plan renderPlan) frameRate() string {
+	if plan.TargetFPS > 0 {
+		return strconv.Itoa(plan.TargetFPS)
+	}
 	rate := ""
 	for _, seg := range plan.Segments {
 		if seg.Kind != "video" || seg.Source == nil {
@@ -306,7 +363,14 @@ func buildRenderFFmpegArgs(plan renderPlan, target string) []string {
 		overlays = append(overlays, overlay)
 	}
 
-	filters := make([]string, 0, len(plan.Segments)*2+len(overlays)+2)
+	bgmInput := -1
+	if plan.BGMPath != "" {
+		bgmInput = nextInput
+		args = append(args, "-stream_loop", "-1", "-i", plan.BGMPath)
+		nextInput++
+	}
+
+	filters := make([]string, 0, len(plan.Segments)*2+len(overlays)+4)
 	labels := make([]string, 0, len(plan.Segments)*2)
 	for i, seg := range plan.Segments {
 		videoIn, audioIn := videoInputs[i], audioInputs[i]
@@ -317,7 +381,17 @@ func buildRenderFFmpegArgs(plan renderPlan, target string) []string {
 		if plan.PreserveDisplayAspect {
 			scale = replicationPaddedFrame(width, height)
 		}
-		filters = append(filters, fmt.Sprintf("[%d:v]fps=%s,%s,setsar=1,format=yuv420p,tpad=stop_mode=clone:stop_duration=%.3f,trim=duration=%.3f,setpts=PTS-STARTPTS%s[%s]", videoIn, frameRate, scale, duration, duration, renderFadeFilters(seg.Clip, duration), videoLabel))
+		fpsFilter := fmt.Sprintf("fps=%s", frameRate)
+		speedPrefix := ""
+		if plan.TargetFPS > 0 && seg.Kind == "video" && seg.Source != nil {
+			if seg.Source.DurationMs > 0 && seg.DurationMs > seg.Source.DurationMs && float64(seg.DurationMs)/float64(seg.Source.DurationMs) <= 1.15 {
+				speedPrefix = fmt.Sprintf("setpts=(PTS-STARTPTS)*%d/%d,", seg.DurationMs, seg.Source.DurationMs)
+			}
+			if srcFPS := parseFrameRateValue(seg.Source.FrameRate); srcFPS == 0 || srcFPS < float64(plan.TargetFPS)-1.0 {
+				fpsFilter = fmt.Sprintf("framerate=fps=%s:interp_start=0:interp_end=255:scene=8.2", frameRate)
+			}
+		}
+		filters = append(filters, fmt.Sprintf("[%d:v]%s%s,%s,setsar=1,format=yuv420p,tpad=stop_mode=clone:stop_duration=%.3f,trim=duration=%.3f,setpts=PTS-STARTPTS%s[%s]", videoIn, speedPrefix, fpsFilter, scale, duration, duration, renderFadeFilters(seg.Clip, duration), videoLabel))
 		volume := 1.0
 		if seg.Clip.Volume > 0 {
 			volume = seg.Clip.Volume
@@ -333,6 +407,8 @@ func buildRenderFFmpegArgs(plan renderPlan, target string) []string {
 	audioOut := "apre"
 	if len(overlays) > 0 {
 		audioOut = "abase"
+	} else if bgmInput >= 0 {
+		audioOut = "avoice"
 	}
 	videoOut := "vout"
 	filters = append(filters, fmt.Sprintf("%sconcat=n=%d:v=1:a=1[vout][%s]", concatInputs.String(), len(plan.Segments), audioOut))
@@ -357,17 +433,38 @@ func buildRenderFFmpegArgs(plan renderPlan, target string) []string {
 				overlayBase+i, renderSampleRate, volume, delay, delay, label))
 			fmt.Fprintf(&mixInputs, "[%s]", label)
 		}
+		mixTarget := "apre"
+		if bgmInput >= 0 {
+			mixTarget = "avoice"
+		}
 		// amix 会按输入数衰减音量，混音后乘回，保证配音响度不随片段数量变化。
-		filters = append(filters, fmt.Sprintf("%samix=inputs=%d:duration=first:dropout_transition=0,volume=%d[apre]", mixInputs.String(), len(overlays)+1, len(overlays)+1))
+		filters = append(filters, fmt.Sprintf("%samix=inputs=%d:duration=first:dropout_transition=0,volume=%d[%s]", mixInputs.String(), len(overlays)+1, len(overlays)+1, mixTarget))
 	}
-	// 限幅：多路混音乘回音量、模型音频本身偏响时都可能削顶，削顶在成片里就是「滋滋啦啦」的破音。只压峰值，不做自动响度。
-	filters = append(filters, "[apre]alimiter=limit=0.95:level=false[aout]")
+	if bgmInput >= 0 {
+		totalSec := planTotalSeconds(plan)
+		fadeOutStart := totalSec - 1.0
+		if fadeOutStart < 0 {
+			fadeOutStart = 0
+		}
+		bgmVol := plan.BGMVolume
+		if bgmVol <= 0 {
+			bgmVol = douyinBGMDefaultVolume
+		}
+		filters = append(filters, fmt.Sprintf("[%d:a]aformat=sample_fmts=fltp:sample_rates=%d:channel_layouts=stereo,atrim=0:%.3f,asetpts=PTS-STARTPTS,afade=t=in:st=0:d=0.6,afade=t=out:st=%.3f:d=1.0,volume=%.3f[bgm]", bgmInput, renderSampleRate, totalSec, fadeOutStart, bgmVol))
+		filters = append(filters, "[avoice][bgm]amix=inputs=2:duration=first:dropout_transition=0:normalize=0[apre]")
+	}
+	// 可选 EBU R128 抖音响度统一（-14 LUFS），随后限幅防削顶破音。
+	if plan.Loudnorm {
+		filters = append(filters, "[apre]loudnorm=I=-14:TP=-1.5:LRA=11,alimiter=limit=0.95:level=false[aout]")
+	} else {
+		filters = append(filters, "[apre]alimiter=limit=0.95:level=false[aout]")
+	}
 
 	args = append(args,
 		"-filter_complex", strings.Join(filters, ";"),
 		"-map", fmt.Sprintf("[%s]", videoOut), "-map", "[aout]",
-		"-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p", "-r", frameRate,
-		"-c:a", "aac", "-b:a", "128k",
+		"-c:v", "libx264", "-preset", "veryfast", "-crf", "19", "-pix_fmt", "yuv420p", "-r", frameRate,
+		"-c:a", "aac", "-b:a", "192k",
 		// 不继承任何来源的容器元数据，只写本次合成的 AIGC 隐式标识与说明；use_metadata_tags 让 mp4
 		// 以 mdta 键保存自定义的 AIGC 字段（默认的 iTunes 元数据会丢弃未知键）。
 		"-map_metadata", "-1",

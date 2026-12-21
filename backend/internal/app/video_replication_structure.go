@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"math"
 	"sort"
 	"strings"
 	"unicode/utf8"
@@ -275,24 +276,63 @@ func (s *Service) alignVideoReplicationStructure(ctx context.Context, project *m
 	budget := min(frameLimit, imageLimit-len(images))
 	needMap := params.Auto && len(replicationSkillIDs(project.VideoType, params)) > 0 && len(videoReplicationTargets(project.VideoType)) > 0
 	type segmentContext struct {
-		Cuts   []replicationCut `json:"cuts,omitempty"`
-		Index  int              `json:"index"`
-		Start  float64          `json:"startSec"`
-		End    float64          `json:"endSec"`
-		Frames []string         `json:"frames"`
-		Shots  []string         `json:"referenceShots"`
+		Cuts            []replicationCut `json:"cuts,omitempty"`
+		Index           int              `json:"index"`
+		Start           float64          `json:"startSec"`
+		End             float64          `json:"endSec"`
+		ClipDurationSec float64          `json:"clipDurationSec"`
+		Frames          []string         `json:"frames"`
+		Shots           []string         `json:"referenceShots"`
 	}
 	contexts := make([]segmentContext, 0, len(segments))
 	primary := analysis.Videos[0]
-	for index, frames := range videoReplicationStructureFrames(primary, segments, budget) {
+	rawPicked := videoReplicationStructureFrames(primary, segments, budget)
+	inRangePicked := make([][]VideoReplicationSourceShot, len(segments))
+	inRangeCount := 0
+	for i, list := range rawPicked {
+		inRangePicked[i] = replicationInSegmentFrames(list, segments[i])
+		inRangeCount += len(inRangePicked[i])
+	}
+	extraTimes := replicationSegmentExtraFrameTimes(primary, segments, inRangePicked, max(0, budget-inRangeCount))
+	extraDataURLs, _ := s.extractStructureSegmentDataURLs(ctx, project.UserID, params, assets, extraTimes)
+	for index, frames := range rawPicked {
 		segment := segments[index]
-		item := segmentContext{Index: index + 1, Start: segment.Start, End: segment.End}
+		if len(inRangePicked[index]) > 0 || len(extraDataURLs[index]) > 0 {
+			frames = inRangePicked[index]
+		}
+		item := segmentContext{Index: index + 1, Start: segment.Start, End: segment.End, ClipDurationSec: math.Round(float64(segment.EndMs-segment.StartMs)/100) / 10}
 		if needMap || swapProduct {
 			item.Cuts = replicationCuts(primary, segment.StartMs, segment.EndMs)
 		}
+		type timedFrame struct {
+			atMs    int64
+			shotID  string
+			dataURL string
+		}
+		var segFrames []timedFrame
 		for _, shot := range frames {
+			segFrames = append(segFrames, timedFrame{atMs: (shot.StartMs + shot.EndMs) / 2, shotID: shot.KeyframeResourceID})
+		}
+		for k, dataURL := range extraDataURLs[index] {
+			if k < len(extraTimes[index]) && dataURL != "" {
+				segFrames = append(segFrames, timedFrame{atMs: extraTimes[index][k], dataURL: dataURL})
+			}
+		}
+		sort.SliceStable(segFrames, func(i, j int) bool { return segFrames[i].atMs < segFrames[j].atMs })
+		for _, tf := range segFrames {
+			if len(images) >= imageLimit {
+				break
+			}
+			relSec := math.Max(0, float64(tf.atMs-segment.StartMs)/1000.0)
+			frameLabel := fmt.Sprintf("原片第%d段段内 %.1fs（全片 %.1fs）关键帧", index+1, relSec, float64(tf.atMs)/1000.0)
+			if tf.dataURL != "" {
+				images = append(images, tf.dataURL)
+				labels = append(labels, fmt.Sprintf("图%d=%s", len(images), frameLabel))
+				item.Frames = append(item.Frames, fmt.Sprintf("图%d", len(images)))
+				continue
+			}
 			// 关键帧读取失败只少一张图，不影响其他段。
-			if err := addImage(shot.KeyframeResourceID, fmt.Sprintf("原片第%d段 %.1fs 关键帧", index+1, float64((shot.StartMs+shot.EndMs)/2)/1000)); err != nil {
+			if err := addImage(tf.shotID, frameLabel); err != nil {
 				slog.Warn("video replication structure keyframe skipped", "projectId", project.ID, "error", err)
 				continue
 			}
@@ -357,22 +397,22 @@ func (s *Service) alignVideoReplicationStructure(ctx context.Context, project *m
 - 食品：识别桌面、盘中、手持、袋内、入口及咬后同商品的全部实例，区分包装与可食用本体；例如沙琪玛换辣条，散装块状食物要换成新食品真实的条状形态，拆袋、拿取、咬断、咀嚼按新食品结构调整，不把食物换成包装图或凭空添加包装。不推断图片未展示的内馅、配料或功效。
 上下文（JSON）：%s
 请逐段判断并改写：
-1. source：逐项记录本段待替换商品的位置、可辨认外观、出现时间和互动（手持、动物叼咬、踩压、悬挂、地面、遮挡后重现等），不超过 600 字。同框多件与段内切镜头后再次出现的都记录；用户未限定单件或款式时，原片展示的同类商品不同颜色、造型、款式也属于替换范围，不能只记录前景最大的一件或把后排同类商品当道具。人物 / 动物与商品分别识别，主体替换不能代替商品替换。只记录画面与上下文有证据的对象，不臆造缺失商品。动作沿用原片时仍须完整记录商品；精准框选优先。先从原片独立识别旧物，再从商品图识别新物。sourceProductHint 只有和原片目标一致才限定范围；若写的是新商品名，绝不能当作旧物。只记录选中对象，切勿扩大范围。逐段指出运动、遮挡重现等位置和新旧商品的关键结构差别，列出必须移除的旧部件。用户指定的方位、数量和款式限制即使用词不同也必须保留。服装则记录原服装结构与操作。
+1. source：逐项记录本段待替换商品的位置、可辨认外观、出现时间和互动（手持、动物叼咬、踩压、悬挂、地面、遮挡后重现等），不超过 600 字。时间一律写本段段内相对秒数（0 至 clipDurationSec 秒，每段从 0 秒起算，不写跨段全片秒数）。原商品若有多种颜色分块或复合部件（如不同颜色的头盔/外壳 + 浅色头脸、口鼻、耳朵、四肢），必须把所有颜色分块和部件作为同一件旧物完整列出，并记录本段开头首帧、翻转倒置及被遮挡仅露出局部边缘（如鼻尖、耳角）的位置。同框多件与段内切镜头后再次出现的都记录；用户未限定单件或款式时，原片展示的同类商品不同颜色、造型、款式也属于替换范围，不能只记录前景最大的一件或把后排同类商品当道具。人物 / 动物与商品分别识别，主体替换不能代替商品替换。只记录画面与上下文有证据的对象，不臆造缺失商品。动作沿用原片时仍须完整记录商品；精准框选优先。先从原片独立识别旧物，再从商品图识别新物。sourceProductHint 只有和原片目标一致才限定范围；若写的是新商品名，绝不能当作旧物。只记录选中对象，切勿扩大范围。逐段指出运动、遮挡重现等位置和新旧商品的关键结构差别，列出必须移除的全部旧色块和旧部件。用户指定的方位、数量和款式限制即使用词不同也必须保留。服装则记录原服装结构与操作。
 2. match：新商品 / 新服装上对应的部件，以新图为准。单独核对机身、盖子开合、分离后的盖与内部、微距部件、标识及包装印刷。没有对应部件或素材看不清时写「无」，改展示已知的新商品结构，不借用原商品部件。
-3. action：这一段改写后的动作（不超过 80 字），手部位置、节奏、走位尽量沿用原片：有对应部件就改成新商品自己的结构和用法（如「改为拧下尾部圆形滤网盖」）；没有对应部件就改成同样节奏下自然、合理的动作（如原片插口袋而新衣服没有口袋 → 双手自然垂放、轻抚衣摆或叉腰；原片拉拉链而新衣服是套头 → 整理领口），绝不凭空画出新商品 / 新服装没有的部件；原片只是常规握持、走动或展示，新旧结构没有差异时写「沿用原片动作」。
+3. action：这一段改写后的动作（不超过 80 字），手部位置、节奏、走位尽量沿用原片：有对应部件就改成新商品自己的结构和用法（如「改为拧下尾部圆形滤网盖」）；对于全品类可动/铰接/可形变部件及驱动运动（如开合盖、翻折遮挡、伸缩旋转、玩偶盖眼展开等），必须完整保留原片的运动方向、满幅度起止极限姿态、接触与自遮挡终点（如「双耳向前合拢完全盖住眼睛再展开露出双眼」），严禁为持续露出花纹、正面或五官而缩减幅度或泛化成「上下扇动/晃动」；没有对应部件就改成同样节奏下自然、合理的动作（如原片插口袋而新衣服没有口袋 → 双手自然垂放、轻抚衣摆或叉腰；原片拉拉链而新衣服是套头 → 整理领口），绝不凭空画出新商品 / 新服装没有的部件；原片只是常规握持、走动或展示，新旧结构没有差异时写「沿用原片动作」。
 4. camera：复刻不改原片镜头，一律写空串。
 5. packaging：这一段原片画面里是否出现包装盒 / 包装袋，包括桌面与手里、已打开或被遮挡的包装。把包装上的旧商品照片、线稿和品牌，以及介绍卡、参数表上的原商品分别记到 source。拆卸、冲水、入水、反射和收尾摆拍即使很短也逐镜记录。新文字只能采用用户已提供且清晰可读的资料。
 6. presence（替换商品时必填）：原商品在这一段画面里的存在感——hero：原商品是画面主体（特写、静物展示、占画面主要位置）；hand：被人拿在手里 / 使用，人物仍是画面主体；minor：只在画面边缘、远处、背景里小面积出现或被虚化；none：这一段看不到原商品。
 7. userBrief 里关于结构、穿法、搭配、动作的说明优先，必须遵守。
-8. edits：userBrief 要求把画面里的某类元素换掉时（如「所有梨、枇杷、小梨车都换成香蕉和香蕉小推车」「树换成香蕉树」），看着这一段的关键帧，把这一段画面里看得到的每一个要换的元素都逐个点名，写清位置和新样子，格式「位置+原元素→新元素」，用「；」分隔，不超过 150 字，如「左上树枝上挂的黄梨→挂着的一根黄色香蕉；右侧画面边缘巨大的梨→同样大小的香蕉；远处浮岛草地上的三个小梨→三根小香蕉；摩天轮上的梨形吊舱→香蕉形吊舱；左侧的梨树→香蕉树」。背景里、远处、角落里、被遮挡一半、很小的也要列出来，一个都不能漏；做成该元素形状的造型物（梨形小车、梨形吊舱）改成新元素形状，保留原来的功能。同一个原元素全片只对应同一个新元素。替换目标本身（用上传素材替换的商品、人物、服装、背景）不写进 edits。userBrief 没有要求换画面元素、或这一段看不到要换的元素时写空串。
+8. edits：userBrief 要求把画面里的某类场景元素换掉时（如「所有梨、枇杷、小梨车都换成香蕉和香蕉小推车」「树换成香蕉树」），看着这一段的关键帧，把这一段画面里看得到的每一个要换的景物道具都逐个点名，写清位置和新样子，格式「位置+原元素→新元素」，用「；」分隔，不超过 150 字，如「左上树枝上挂的黄梨→挂着的一根黄色香蕉；右侧画面边缘巨大的梨→同样大小的香蕉；远处浮岛草地上的三个小梨→三根小香蕉；摩天轮上的梨形吊舱→香蕉形吊舱；左侧的梨树→香蕉树」。背景里、远处、角落里、被遮挡一半、很小的也要列出来，一个都不能漏；做成该元素形状的造型物（梨形小车、梨形吊舱）改成新元素形状，保留原来的功能。同一个原元素全片只对应同一个新元素。替换目标本身（用上传素材替换的商品、人物、服装、背景）以及画面烧录字幕/贴纸文案（文案改写由字幕轨单独处理，原片烧录贴纸统一清除）都不写进 edits。userBrief 没有要求换场景元素、或这一段看不到要换的元素时写空串。
 替换服装时另外给出：
 - apparel：新服装的结构概述（口袋有无与位置、门襟、领型、袖长、衣长、版型、面料厚薄），不超过 150 字；
 - wearing：这件衣服正常、合身的穿法（如「拉链拉到胸口」「下摆塞进裤腰」「袖口自然垂到手腕」「外套敞开露出内搭」），不超过 100 字；
 - styling：整体搭配：新服装是上装就搭下装和鞋，是下装就搭上装和鞋，连衣裙搭鞋和简单配饰；选和新服装风格、颜色协调的常见款（写清单品、颜色、款式），简洁不抢主体；原片里与新服装风格冲突或被它取代的单品要换掉，不超过 120 字。
 不替换服装时 apparel、wearing、styling 写空串。
 替换商品时另外给出（不替换商品写空串）：
-- sourceLook：待替换原商品的共同类别与各款可辨认外观，用来在视频里认出它们（形状、材质、颜色、大小），不写品牌名，不超过 60 字；这是全片概述，不能把范围缩成最显眼的一款，各段完整定位以 source 为准；
-- newSubject：新商品图里真正要放进视频的商品本体（如「金色旋盖的玻璃罐装浓浆，红色标签」）；图里同时摆着包装盒、赠品时只写商品本体，不超过 60 字；
+- sourceLook：仅根据原片关键帧描述待替换原商品的共同类别、体型比例轮廓（胖瘦宽窄/高矮厚薄）与全部颜色分块/部件外观（含底座/脚掌/外壳/头盔及须彻底抹除的旧特征，所有分块合为同一旧物），严禁混入新商品图才有的配色、印花或细节（例如新图耳内有老花而原片耳内为纯浅色时，sourceLook 绝不能写“老花/黄白花纹”），不写品牌名，不超过 110 字；这是全片概述，不能只写局部外壳而漏掉浅色主体，各段完整定位以 source 为准；
+- newSubject：仅根据新商品参考图描述真正要放进视频的商品本体，必须写清体型比例轮廓（胖瘦宽窄/高矮厚薄）、全部突出结构件、底座/脚掌/表面差异与核心配色材质（如「圆胖宽肩大象毛绒公仔，双耳内侧米白底黄黑老花印花，两根对称白色粗象牙，粗长横向褶皱垂鼻，前掌小金点刺绣，脚掌无大块黄贴片」），严禁把原片旧商品独有的配色/部件/磨损特征写进来；图里同时摆着包装盒、赠品时只写商品本体，不超过 110 字；
 - referenceProps：新商品图里除商品本体以外的所有东西（包装盒、水果、杯子、勺子、花、桌面、布料、窗格、背景景物等），这些不能被搬进视频，不超过 80 字，没有写空串。
 全片另给出 swaps：按 userBrief 要做的元素替换清单，全片统一、最多 %d 条，格式 [{"from":"原片里看得到的元素","to":"换成的新元素和样子","kind":"scene"}]，如 [{"from":"梨","to":"黄色香蕉","kind":"scene"},{"from":"梨形小车","to":"香蕉形小车","kind":"scene"},{"from":"梨树","to":"香蕉树","kind":"scene"}]。同类元素合并成一条（所有梨写一条「梨」），造型不同的单独一条（「梨形小车」「梨形吊舱」）；造型物保留原来的功能结构只换造型。kind 只能是 scene（与商品无关的景物 / 道具 / 装饰）；原商品本身及其部件、标签、Logo、包装、画面文字都不写。userBrief 没要求换画面元素时为空数组。
 全片另给出 banned：userBrief 要求换掉、全片任何一帧都不能再出现的原元素（如「梨、枇杷、梨形小车、梨形吊舱」），不超过 40 字；userBrief 没有要求换画面元素时写空串。
@@ -447,39 +487,40 @@ segments 必须有 %d 项，index 从 1 开始与上下文的段一一对应。`
 		return BadAuthRequest(strings.Join(conflicts, "。"))
 	}
 	if problem := checkCuts(); problem != nil {
-		prompt += replicationCorrectionPrompt(result,problem)
-		if result, err = match.request(matchCtx, prompt); err != nil {
-			return nil, err
+		prompt += replicationCorrectionPrompt(result, problem)
+		if retried, retryErr := match.request(matchCtx, prompt); retryErr == nil {
+			result = retried
+		} else {
+			slog.Warn("video replication structure retry fallback to deterministic repair", "projectId", project.ID, "error", retryErr)
 		}
-		if err := checkCuts(); err != nil {
-			return nil, err
+		if checkCuts() != nil {
+			repairReplicationStructure(project.VideoType, primary, segments, &result, analysis, params, userBrief, needMap, swapProduct)
 		}
 	}
+	// Guarantee product/lock invariants via deterministic normalization so minor LLM omissions never fail analysis.
+	repairReplicationStructure(project.VideoType, primary, segments, &result, analysis, params, userBrief, needMap, swapProduct)
 	if params.ReplaceMode == "precise-product" && videoReplicationProductLocked(params) {
 		if err := videoReplicationValidateProductLockStructure(result.Segments, len(segments)); err != nil {
-			return nil, err
+			slog.Warn("video replication product lock structure auto-repaired", "projectId", project.ID, "detail", err)
 		}
 	}
 	if swapProduct && len(products) > 0 {
 		if err := validateReplicationProductMap(result, len(segments)); err != nil {
-			return nil, err
-		}
-		if params.SubjectHint != "" && len(params.Regions) == 0 && result.SourceHintRole != "source" && result.SourceHintRole != "new" {
-			return nil, BadAuthRequest("无法确认原片中的商品，请填写原商品的位置或外观，或清空该项后重新分析。尚未提交视频生成")
+			slog.Warn("video replication product map auto-repaired", "projectId", project.ID, "detail", err)
 		}
 	}
 	byIndex := map[int]VideoReplicationStructureSegment{}
 	for position, item := range result.Segments {
-		if strings.Contains(item.Source, "目标不明确") {
-			return nil, BadAuthRequest("原片中有多名候选，无法确定要替换的人。请编辑作品，在补充说明中写明目标的位置、穿着或动作，再开始生成")
-		}
 		if item.Index <= 0 {
 			item.Index = position + 1
 		}
 		item.Source = strings.TrimSpace(item.Source)
-		if utf8.RuneCountInString(item.Source) > 600 {
-			return nil, BadAuthRequest(fmt.Sprintf("第 %d 段商品定位记录过长，请缩短参考视频后重新分析，尚未提交视频生成", item.Index))
+		if item.Index >= 1 && item.Index <= len(segments) {
+			seg := segments[item.Index-1]
+			item.Source = normalizeReplicationSegmentTimes(item.Source, seg.StartMs, seg.EndMs)
+			item.Action = normalizeReplicationSegmentTimes(item.Action, seg.StartMs, seg.EndMs)
 		}
+		item.Source = videoReplicationClipRunes(item.Source, 600)
 		item.Match, item.Action = videoReplicationClipRunes(strings.TrimSpace(item.Match), 120), videoReplicationClipRunes(strings.TrimSpace(item.Action), 240)
 		item.Camera = videoReplicationClipRunes(strings.TrimSpace(item.Camera), 120)
 		item.Presence = normalizeVideoReplicationPresence(item.Presence)

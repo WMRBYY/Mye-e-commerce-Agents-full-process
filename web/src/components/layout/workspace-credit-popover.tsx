@@ -21,6 +21,13 @@ const labelKeys: Record<string, string> = {
     checkin_bonus: "workspace.ledger.checkinCredits",
 };
 
+function formatTopbarCredits(microcredits: number) {
+    const amount = microcredits / 1_000_000;
+    const abs = Math.abs(amount);
+    if (abs > 0 && abs < 0.01) return formatCredits(microcredits, 4);
+    return formatCredits(microcredits, 2);
+}
+
 export function WorkspaceCreditPopover({ userId, availableMicrocredits }: { userId: string; availableMicrocredits: number | null }) {
     const { t } = useTranslation();
     const [open, setOpen] = useState(false);
@@ -95,11 +102,12 @@ export function WorkspaceCreditPopover({ userId, availableMicrocredits }: { user
         </div>
     );
 
+    const fullBalanceText = availableMicrocredits === null ? undefined : `${t("workspace.credits.balance")}：${formatCredits(availableMicrocredits, 6)}`;
     return (
         <Popover open={open} onOpenChange={setOpen} trigger={["hover", "click"]} placement="bottomRight" arrow={false} rootClassName="workspace-credit-popover" content={content}>
-            <button type="button" className="app-workspace-topbar-credit-balance" aria-label={t("workspace.credits.triggerLabel")} aria-expanded={open}>
+            <button type="button" className="app-workspace-topbar-credit-balance" aria-label={t("workspace.credits.triggerLabel")} aria-expanded={open} title={fullBalanceText}>
                 <CreditStar className="app-workspace-topbar-credit-star" />
-                <strong>{availableMicrocredits === null ? "--" : formatCredits(availableMicrocredits, 6)}</strong>
+                <strong>{availableMicrocredits === null ? "--" : formatTopbarCredits(availableMicrocredits)}</strong>
             </button>
         </Popover>
     );

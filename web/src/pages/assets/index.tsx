@@ -1,4 +1,6 @@
 import { workspacePath, workspaceTeamId } from "@/lib/workspace-routes";
+import { openMarketingPublish } from "@/lib/marketing-navigation";
+import { resourceIdFromStorageKey } from "@/services/api/resources";
 import { uploadImage } from "@/services/image-storage";
 import { assetStorageUsageQueryKey, AssetStorageUsage } from "./asset-storage-usage";
 import { readFileAsDataUrl, readImageMeta, formatBytes } from "@/lib/image-utils";
@@ -246,6 +248,26 @@ export default function AssetsPage() {
     const useRemotePage = remoteReady && !preferLocalUnsynced && !remoteEntityOnlyPage && (remotePageAssets.length > 0 || remoteTotal === 0);
     const visibleAssets = useMemo(() => (useRemotePage ? remotePageAssets : localVisibleAssets), [useRemotePage, remotePageAssets, localVisibleAssets]);
     const visibleAssetIds = useMemo(() => visibleAssets.map((asset) => asset.id), [visibleAssets]);
+    const selectedVideoAssetRefs = useMemo(() => {
+        if (!selectedIds.length) return [];
+        const pool = new Map<string, LibraryAsset>();
+        for (const a of allLibraryAssets) pool.set(a.id, a);
+        for (const a of visibleAssets) pool.set(a.id, a);
+        const refs: string[] = [];
+        for (const id of selectedIds) {
+            const item = pool.get(id);
+            if (item?.kind === "video") {
+                const resId = resourceIdFromStorageKey(item.data.storageKey);
+                refs.push(resId ? `res:${resId}` : `asset:${item.id}`);
+            }
+        }
+        return refs;
+    }, [selectedIds, allLibraryAssets, visibleAssets]);
+    const publishSingleVideoAsset = (candidate: LibraryAsset) => {
+        if (candidate.kind !== "video") return;
+        const resId = resourceIdFromStorageKey(candidate.data.storageKey);
+        openMarketingPublish(navigate, [resId ? `res:${resId}` : `asset:${candidate.id}`], { productName: candidate.title });
+    };
     const allFilteredSelected = visibleAssetIds.length > 0 && visibleAssetIds.every((id) => selectedIds.includes(id));
     const selectionMode = selecting || selectedIds.length > 0;
     const totalAssets = useRemotePage ? remoteTotal : filteredAssets.length;
@@ -953,6 +975,7 @@ export default function AssetsPage() {
                             {selectionMode ? (
                                 <AssetsBatchBar
                                     count={selectedIds.length}
+                                    videoCount={selectedVideoAssetRefs.length}
                                     isTrash={viewMode === "trash"}
                                     allSelected={allFilteredSelected}
                                     busy={batchWorking}
@@ -963,6 +986,9 @@ export default function AssetsPage() {
                                         selectionAnchor.current = undefined;
                                     }}
                                     onExport={() => void exportSelectedAssets()}
+                                    onPublishMarketing={() => {
+                                        if (selectedVideoAssetRefs.length) openMarketingPublish(navigate, selectedVideoAssetRefs);
+                                    }}
                                     onShareTeam={userId && teamsEnabled ? () => setTeamShareIds([...selectedIds]) : undefined}
                                     onRestore={() => void changeAssetStatus(selectedIds, "confirmed")}
                                     onArchive={() => setBatchArchiveOpen(true)}
@@ -1012,6 +1038,7 @@ export default function AssetsPage() {
                                                     onDelete={() => setDeletingAsset(asset)}
                                                     folderOptions={folderSelectOptions}
                                                     onMoveToFolder={(folderId) => void moveAssetsToFolder([asset.id], folderId)}
+                                                    onPublishMarketing={publishSingleVideoAsset}
                                                     onRecommend={
                                                         workspaceTeamId
                                                             ? undefined
@@ -1209,6 +1236,10 @@ export default function AssetsPage() {
                 onClose={() => setPreviewAsset(null)}
                 onCopy={copyAssetText}
                 onDownload={downloadImage}
+                onPublishMarketing={(candidate) => {
+                    setPreviewAsset(null);
+                    publishSingleVideoAsset(candidate);
+                }}
                 ark={
                     arkEnabled && previewAsset
                         ? {

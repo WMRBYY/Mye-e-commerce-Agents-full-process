@@ -9,7 +9,11 @@ import (
 	"image/jpeg"
 	"image/png"
 	"strings"
+	"sync"
 	"testing"
+	"time"
+
+	"yingce/backend/internal/model"
 )
 
 func makeSolidTestPNG(t *testing.T, w, h int, fill color.NRGBA) []byte {
@@ -198,5 +202,180 @@ func TestVideoReplicationReferenceImageFitHydrationEndToEnd(t *testing.T) {
 	rCornerR, gCornerR, _, _ := decoded.At(ox+dw-4, oy+dh-4).RGBA()
 	if rCornerR>>8 < 180 || gCornerR>>8 > 90 {
 		t.Fatalf("bottom-right corner of 3-view content was cropped or shifted: rgb=(%d,%d)", rCornerR>>8, gCornerR>>8)
+	}
+}
+
+func TestEnsureVideoReferenceImageResourceConcurrentSameProcess(t *testing.T) {
+	s := newResourceTestService(t)
+	owner := "concurrent-owner"
+	imgBytes := makeSolidTestPNG(t, 324, 311, color.NRGBA{R: 40, G: 130, B: 220, A: 255})
+	// Store with Width=0, Height=0 matching production resource 42b3bcecd096a720d023a4ef1bc48841
+	res, _, err := s.storeResource(owner, "image", "product-unknown-dims.png", "image/png", int64(len(imgBytes)), 0, 0, 0, bytes.NewReader(imgBytes), nil, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	const workers = 8
+	results := make([]*model.Resource, workers)
+	errs := make([]error, workers)
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	for i := 0; i < workers; i++ {
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			<-start
+			results[idx], errs[idx] = s.ensureVideoReferenceImageResource(owner, res)
+		}(i)
+	}
+	close(start)
+	wg.Wait()
+
+	var expectedID string
+	for i := 0; i < workers; i++ {
+		if errs[i] != nil {
+			t.Fatalf("worker %d failed: %v", i, errs[i])
+		}
+		if results[i] == nil {
+			t.Fatalf("worker %d returned nil resource", i)
+		}
+		if results[i].Status != model.ResourceStatusReady {
+			t.Fatalf("worker %d returned non-ready status %q", i, results[i].Status)
+		}
+		if results[i].Width != 800 || results[i].Height != 768 {
+			t.Fatalf("worker %d returned unexpected dims %dx%d, want 800x768", i, results[i].Width, results[i].Height)
+		}
+		if expectedID == "" {
+			expectedID = results[i].ID
+		} else if results[i].ID != expectedID {
+			t.Fatalf("worker %d returned mismatched id %s, want %s", i, results[i].ID, expectedID)
+		}
+	}
+}
+
+func TestEnsureVideoReferenceImageResourceWaitsForPendingCrossProcess(t *testing.T) {
+	s := newResourceTestService(t)
+	s.derivedResourcePollEvery = 10 * time.Millisecond
+	s.derivedResourceWaitMax = 2 * time.Second
+	owner := "cross-process-owner"
+	imgBytes := makeSolidTestPNG(t, 324, 311, color.NRGBA{R: 40, G: 130, B: 220, A: 255})
+	res, _, err := s.storeResource(owner, "image", "product.png", "image/png", int64(len(imgBytes)), 0, 0, 0, bytes.NewReader(imgBytes), nil, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	uploadKey := normalizedResourceUploadKey([]string{videoReferenceImageIdentityVer + res.ID})
+	now := time.Now()
+	pendingRow := model.Resource{
+		ID:        newID(),
+		UserID:    owner,
+		Kind:      "image",
+		Status:    model.ResourceStatusPending,
+		Provider:  "local",
+		ObjectKey: "pending-cross-proc.jpg",
+		MimeType:  "image/jpeg",
+		Size:      12345,
+		Width:     800,
+		Height:    768,
+		UploadKey: uploadKey,
+		CreatedAt: now,
+		UpdatedAt: now,
+	}
+	if err := s.repo.CreateResource(&pendingRow); err != nil {
+		t.Fatal(err)
+	}
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		time.Sleep(60 * time.Millisecond)
+		pendingRow.Status = model.ResourceStatusReady
+		pendingRow.UpdatedAt = time.Now()
+		_ = s.repo.SaveResource(&pendingRow)
+	}()
+
+	got, err := s.ensureVideoReferenceImageResource(owner, res)
+	<-done
+	if err != nil {
+		t.Fatalf("expected wait to succeed, got error: %v", err)
+	}
+	if got == nil || got.ID != pendingRow.ID || got.Status != model.ResourceStatusReady {
+		t.Fatalf("unexpected waited resource: %+v (want id=%s ready)", got, pendingRow.ID)
+	}
+}
+
+func TestEnsureVideoReferenceImageResourceRecoversFromFailedUpload(t *testing.T) {
+	s := newResourceTestService(t)
+	s.derivedResourcePollEvery = 10 * time.Millisecond
+	s.derivedResourceWaitMax = 2 * time.Second
+	owner := "failed-recovery-owner"
+	imgBytes := makeSolidTestPNG(t, 324, 311, color.NRGBA{R: 40, G: 130, B: 220, A: 255})
+	res, _, err := s.storeResource(owner, "image", "product.png", "image/png", int64(len(imgBytes)), 0, 0, 0, bytes.NewReader(imgBytes), nil, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Materialize once to get exact deterministic metadata, then mark failed.
+	first, err := s.ensureVideoReferenceImageResource(owner, res)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first.Status = model.ResourceStatusFailed
+	first.Error = "simulated transient upload failure"
+	first.UpdatedAt = time.Now()
+	if err := s.repo.SaveResource(first); err != nil {
+		t.Fatal(err)
+	}
+
+	recovered, err := s.ensureVideoReferenceImageResource(owner, res)
+	if err != nil {
+		t.Fatalf("expected recovery from failed row, got error: %v", err)
+	}
+	if recovered == nil || recovered.ID != first.ID || recovered.Status != model.ResourceStatusReady {
+		t.Fatalf("expected recovered ready resource %s, got %+v", first.ID, recovered)
+	}
+}
+
+func TestMaterializeVideoReplicationReferenceSheetsConcurrent(t *testing.T) {
+	svc, db, _ := executionFixture(t)
+	svc.derivedResourcePollEvery = 10 * time.Millisecond
+	svc.derivedResourceWaitMax = 2 * time.Second
+	for _, id := range []string{"conc-view-a", "conc-view-b"} {
+		saveEcommercePackageFixtureImage(t, svc, db, id, "user")
+	}
+	refs := videoReplicationPackReferences([]map[string]string{
+		{"assetId": "a", "resourceId": "conc-view-a", "category": model.VideoReplicationAssetProductImage},
+		{"assetId": "b", "resourceId": "conc-view-b", "category": model.VideoReplicationAssetProductImage},
+	}, 1)
+
+	const workers = 6
+	results := make([][]map[string]string, workers)
+	errs := make([]error, workers)
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	for i := 0; i < workers; i++ {
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			<-start
+			results[idx], errs[idx] = svc.materializeVideoReplicationReferenceSheets("user", refs)
+		}(i)
+	}
+	close(start)
+	wg.Wait()
+
+	var sheetID string
+	for i := 0; i < workers; i++ {
+		if errs[i] != nil {
+			t.Fatalf("worker %d failed: %v", i, errs[i])
+		}
+		if len(results[i]) == 0 || results[i][0]["resourceId"] == "" || results[i][0]["resourceId"] == "conc-view-a" {
+			t.Fatalf("worker %d returned invalid sheet ref: %+v", i, results[i])
+		}
+		if sheetID == "" {
+			sheetID = results[i][0]["resourceId"]
+		} else if results[i][0]["resourceId"] != sheetID {
+			t.Fatalf("worker %d returned mismatched sheet id %s, want %s", i, results[i][0]["resourceId"], sheetID)
+		}
 	}
 }

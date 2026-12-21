@@ -1,7 +1,9 @@
 package app
 
 import (
+	"context"
 	"errors"
+	"log/slog"
 	"time"
 
 	"yingce/backend/internal/assets"
@@ -20,6 +22,12 @@ func (s *Service) ResourceForUser(actor *model.User, id string) (*model.Resource
 // 并为上游签发短时地址；它不是绕过权限校验的通用资源 URL 生成器。
 // expiresAt 为零值时使用后台「厂商访问地址有效期」（默认 4 小时），非零时只能进一步缩短。
 func (s *Service) providerResourceURL(resource *model.Resource, expiresAt time.Time) (string, error) {
+	if resource != nil && resource.Provider == "local" {
+		resource = s.ensureResourceOffloadedForProvider(context.Background(), resource)
+		if resource != nil && resource.Provider == "local" {
+			slog.Warn("providerResourceURL falling back to local proxy URL", "resourceId", resource.ID, "kind", resource.Kind)
+		}
+	}
 	access, err := s.resolveResourceAccess(resource, ResourceAccessOptions{Purpose: assets.PurposeProvider, ExpiresAt: expiresAt})
 	if err != nil {
 		return "", err

@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>MeiyeAI 发布执行侧边栏</title>
+  <link rel="stylesheet" href="./sidepanel.css" />
+</head>
+<body>
+  <div class="sp-ambient" aria-hidden="true"></div>
+  <div class="sp-wrap">
+    <header class="sp-head">
+      <div class="sp-brand">
+        <span class="sp-logo" aria-hidden="true">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="currentColor">
+            <path opacity=".65" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" d="M8.3 8.6V6.8a3.7 3.7 0 0 1 7.4 0v1.8" />
+            <path fill-rule="evenodd" d="M5.5 7.5h13a2 2 0 0 1 2 2.2l-1 8a3.3 3.3 0 0 1-3.2 2.8H7.7a3.3 3.3 0 0 1-3.3-2.8l-.9-8a2 2 0 0 1 2-2.2Zm5.9 3.5a.6.6 0 0 1 1.2 0l.6 1.6c.2.4.5.8.9.9l1.6.6a.6.6 0 0 1 0 1.2l-1.6.6c-.4.2-.7.5-.9.9l-.6 1.6a.6.6 0 0 1-1.2 0l-.6-1.6a1.7 1.7 0 0 0-.9-.9l-1.6-.6a.6.6 0 0 1 0-1.2l1.6-.6c.4-.1.7-.5.9-.9Z" />
+          </svg>
+        </span>
+        <div class="sp-brand-text">
+          <h1>MeiyeAI 营销助手</h1>
+          <small id="sp-status-text">实时多平台分发队列 · 只填不自动点发布</small>
+        </div>
+      </div>
+      <div class="sp-head-actions">
+        <button id="sp-reload-btn" type="button" class="icon-btn" title="重载插件" aria-label="重载插件">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8" />
+            <path d="M21 3v5h-5" />
+            <path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16" />
+            <path d="M8 16H3v5" />
+          </svg>
+        </button>
+        <button id="sync-btn" type="button" class="btn-small">同步新任务</button>
+      </div>
+    </header>
+
+    <section id="sp-update-strip" class="sp-update-strip" hidden>
+      <div class="sp-update-info">
+        <strong id="sp-update-title">发现新版本</strong>
+        <span id="sp-update-desc" class="sp-update-desc">点击获取升级包并重载生效</span>
+      </div>
+      <div class="sp-update-actions">
+        <button id="sp-update-btn" type="button" class="btn-small is-accent">一键更新</button>
+        <button id="sp-update-reload-btn" type="button" class="btn-small" hidden>重载生效</button>
+      </div>
+    </section>
+
+    <main id="task-list" class="task-list">
+      <div class="empty">暂无执行中的发布任务。请在 MeiyeAI 营销工作台确认任务后开始分发。</div>
+    </main>
+  </div>
+  <script type="module" src="./sidepanel.js"></script>
+</body>
+</html>

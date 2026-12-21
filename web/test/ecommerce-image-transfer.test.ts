@@ -158,3 +158,62 @@ test("account switch during upload discards the result and stops the batch", asy
     await expect(importCommerceImageTransfer({ files: [new File(["image"], "one.png"), new File(["image"], "two.png")] })).rejects.toThrow("账号切换");
     expect(calls).toBe(1);
 });
+
+test("Windows Chromium duplicate items with fresh lastModified or MIME only yield one file", () => {
+    const fileA = new File(["same-bytes"], "backpack.jpg", { type: "image/jpeg", lastModified: 1700000000000 });
+    const fileB = new File(["same-bytes"], "backpack.jpg", { type: "", lastModified: 1700000005555 });
+    const parsed = readCommerceImageTransfer(transfer({ files: [fileA], itemFiles: [fileB] }));
+    expect(parsed.files).toHaveLength(1);
+    expect(parsed.files[0]).toBe(fileA);
+});
+
+test("items-only clipboard paste still yields one file when transfer.files is empty", () => {
+    const pasted = new File(["pasted-bytes"], "image.png", { type: "image/png", lastModified: 1700000000000 });
+    const parsed = readCommerceImageTransfer(transfer({ files: [], itemFiles: [pasted] }));
+    expect(parsed.files).toEqual([pasted]);
+});
+
+test("duplicate byte content in a single transfer only uploads one resource", async () => {
+    let calls = 0;
+    apiClient.defaults.adapter = async (config) => {
+        calls++;
+        return { data: { code: 0, data: { resource: resource(`dup-${calls}`) } }, status: 200, statusText: "OK", headers: {}, config };
+    };
+    const sameNameA = new File(["identical-clipboard"], "image.png", { type: "image/png", lastModified: 1000 });
+    const sameNameB = new File(["identical-clipboard"], "image.png", { type: "image/png", lastModified: 2000 });
+    const result1 = await importCommerceImageTransfer({ files: [sameNameA, sameNameB] });
+    expect(result1.references.map((item) => item.resourceId)).toEqual(["dup-1"]);
+    expect(calls).toBe(1);
+
+    calls = 0;
+    const payload = new Uint8Array(512).fill(42);
+    const largeA = new File([payload], "photo-a.png", { type: "image/png", lastModified: 1000 });
+    const largeB = new File([payload], "photo-b.png", { type: "image/png", lastModified: 2000 });
+    const result2 = await importCommerceImageTransfer({ files: [largeA, largeB] });
+    expect(result2.references.map((item) => item.resourceId)).toEqual(["dup-1"]);
+    expect(calls).toBe(1);
+});
+
+test("Windows dual-format CF_HDROP + synthetic image.png deduplicates only when visually identical", async () => {
+    let calls = 0;
+    apiClient.defaults.adapter = async (config) => {
+        calls++;
+        return { data: { code: 0, data: { resource: resource(`twin-${calls}`) } }, status: 200, statusText: "OK", headers: {}, config };
+    };
+    const realFile = new File(["jpeg-bytes-123"], "微信图片_01.jpg", { type: "image/jpeg" });
+    const syntheticPng = new File(["png-bytes-456789"], "image.png", { type: "image/png" });
+
+    const deduped = await importCommerceImageTransfer({ files: [realFile, syntheticPng] }, "primary", {
+        areVisuallySameImage: async () => true,
+    });
+    expect(deduped.references).toHaveLength(1);
+    expect(deduped.references[0].name).toBe("微信图片_01.jpg");
+    expect(calls).toBe(1);
+
+    calls = 0;
+    const bothKept = await importCommerceImageTransfer({ files: [realFile, syntheticPng] }, "primary", {
+        areVisuallySameImage: async () => false,
+    });
+    expect(bothKept.references).toHaveLength(2);
+    expect(calls).toBe(2);
+});

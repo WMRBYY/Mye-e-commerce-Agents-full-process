@@ -665,7 +665,7 @@ export default function AppearanceSettingsPage() {
                                                     />
                                                 </Form.Item>
                                                 <Form.Item label="兑换码购买链接" extra="填写 HTTPS 购买页面地址；留空则不显示“获取兑换码”入口。">
-                                                    <Input value={redeemPurchaseUrl} maxLength={500} showCount placeholder="例如：https://objects.example.invalid/shop/xxx" onChange={(event) => setRedeemPurchaseUrl(event.target.value)} />
+                                                    <Input value={redeemPurchaseUrl} maxLength={500} showCount placeholder="例如：https://wzyp.cn/shop/xxx" onChange={(event) => setRedeemPurchaseUrl(event.target.value)} />
                                                 </Form.Item>
                                             </Form>
                                             <div className="admin-appearance-brand-logo admin-appearance-logo-stack">

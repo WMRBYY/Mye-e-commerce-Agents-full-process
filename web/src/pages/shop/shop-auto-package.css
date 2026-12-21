@@ -73,24 +73,35 @@
 }
 
 .sdx-package-media {
+    position: relative;
     display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(164px, 1.15fr) minmax(0, 1fr);
-    grid-template-rows: auto minmax(172px, auto) auto;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-rows: auto minmax(158px, auto) auto auto;
     gap: var(--space-2) var(--space-3);
 }
 
 .sdx-package .sdx-upload-col {
+    position: relative;
     grid-row: 1 / span 3;
     display: grid;
     grid-template-rows: subgrid;
     min-width: 0;
 }
 
+.sdx-package .sdx-upload-col[data-expanded="true"] {
+    z-index: 60;
+}
+
+.sdx-step[data-has-expanded-stack="true"] {
+    z-index: 20;
+}
+
 .sdx-package-reference {
-    grid-column: 3;
+    grid-column: 2;
 }
 
 .sdx-package .sdx-upload {
+    position: relative;
     display: flex;
     align-items: stretch;
     align-content: stretch;
@@ -98,9 +109,7 @@
     min-width: 0;
     min-height: 0;
     gap: var(--space-2);
-    overflow-x: auto;
-    overscroll-behavior-inline: contain;
-    scrollbar-width: thin;
+    overflow: visible;
 }
 
 .sdx-package .sdx-upload-tile {
@@ -155,8 +164,9 @@
 }
 
 .sdx-package .sdx-info {
-    grid-column: 2;
-    grid-row: 2;
+    grid-column: 1 / -1;
+    grid-row: 4;
+    margin-top: 2px;
     display: flex;
     flex-direction: column;
     gap: var(--space-2);
@@ -167,6 +177,40 @@
     border: 1px solid var(--ms-border);
     background: var(--ms-surface-2);
     font-size: var(--fs-caption);
+}
+
+.sdx-package .sdx-info dl.sdx-info-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px 14px;
+    margin: 0;
+}
+
+.sdx-package .sdx-info .sdx-info-field {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+    padding: 6px 10px;
+    border-radius: 10px;
+    background: color-mix(in srgb, var(--ms-surface) 60%, transparent);
+    border: 1px solid color-mix(in srgb, var(--ms-border) 70%, transparent);
+}
+
+.sdx-package .sdx-info .sdx-info-foot {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+}
+
+.sdx-package .sdx-info .sdx-info-foot > small {
+    color: var(--ms-muted);
+}
+
+.sdx-package .sdx-info .sdx-info-foot .sdx-info-actions {
+    margin-left: auto;
 }
 
 .sdx-package .sdx-info strong {
@@ -336,6 +380,51 @@
     color: var(--ms-accent-text);
 }
 
+.sdx-info-actions .sdx-recognize[data-analyzing],
+.sdx-info-actions .sdx-recognize[data-analyzing]:disabled {
+    position: relative;
+    overflow: hidden;
+    isolation: isolate;
+    opacity: 1 !important;
+    cursor: progress;
+    border-color: color-mix(in srgb, var(--ms-accent) 62%, var(--ms-border));
+    background: linear-gradient(
+        120deg,
+        color-mix(in srgb, var(--ms-accent) 16%, var(--ms-surface)),
+        color-mix(in srgb, #38bdf8 12%, var(--ms-surface))
+    );
+    color: var(--ms-accent-text);
+    box-shadow:
+        0 0 0 1px color-mix(in srgb, var(--ms-accent) 18%, transparent),
+        0 8px 18px -10px color-mix(in srgb, var(--ms-accent) 65%, transparent);
+}
+
+.sdx-info-actions .sdx-recognize[data-analyzing] > * {
+    position: relative;
+    z-index: 1;
+}
+
+.sdx-info-actions .sdx-recognize[data-analyzing]::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: 0;
+    background: linear-gradient(
+        105deg,
+        transparent 22%,
+        color-mix(in srgb, var(--ms-accent) 28%, rgba(255, 255, 255, 0.22)) 50%,
+        transparent 78%
+    );
+    transform: translateX(-110%);
+    animation: sdx-btn-sheen 1.85s ease-in-out infinite;
+    pointer-events: none;
+}
+
+.sdx-recognize-spin {
+    flex: none;
+    animation: sdx-orb-cw 0.9s linear infinite;
+}
+
 .sdx-package .sdx-recognition-credit,
 .sdx-package .sdx-submit-credit {
     display: inline-flex;
@@ -363,27 +452,479 @@
     font-size: 12px;
 }
 
+.sdx-package .sdx-info[data-analyzing] {
+    position: relative;
+    overflow: hidden;
+    isolation: isolate;
+    border-color: color-mix(in srgb, var(--ms-accent) 46%, var(--ms-border));
+    background: linear-gradient(
+        160deg,
+        color-mix(in srgb, var(--ms-accent) 5.5%, var(--ms-surface-2)) 0%,
+        var(--ms-surface-2) 55%,
+        color-mix(in srgb, #38bdf8 5.5%, var(--ms-surface-2)) 100%
+    );
+    box-shadow:
+        inset 0 0 0 1px color-mix(in srgb, var(--ms-accent) 18%, transparent),
+        0 14px 32px -18px color-mix(in srgb, var(--ms-accent) 55%, rgba(0, 0, 0, 0.35));
+}
+
+.sdx-package .sdx-info[data-analyzing] > :not(.sdx-analyze-ambient):not(.sdx-analyze-top-beam) {
+    position: relative;
+    z-index: 1;
+}
+
+.sdx-analyze-ambient {
+    position: absolute;
+    inset: -38%;
+    z-index: 0;
+    pointer-events: none;
+    background:
+        radial-gradient(circle at 20% 24%, color-mix(in srgb, var(--ms-accent) 22%, transparent), transparent 46%),
+        radial-gradient(circle at 82% 76%, rgba(56, 189, 248, 0.16), transparent 48%);
+    filter: blur(22px);
+    opacity: 0.9;
+    animation: sdx-analyze-drift 6s ease-in-out infinite alternate;
+}
+
+html.dark .sdx-analyze-ambient {
+    background:
+        radial-gradient(circle at 20% 24%, color-mix(in srgb, var(--ms-accent) 18%, transparent), transparent 48%),
+        radial-gradient(circle at 82% 76%, rgba(56, 189, 248, 0.16), transparent 48%);
+}
+
+.sdx-analyze-top-beam {
+    position: absolute;
+    top: 0;
+    left: 0;
+    z-index: 2;
+    width: 48%;
+    height: 2px;
+    pointer-events: none;
+    background: linear-gradient(90deg, transparent, var(--ms-accent), #ffffff, #38bdf8, transparent);
+    box-shadow: 0 0 12px color-mix(in srgb, var(--ms-accent) 80%, transparent);
+    animation: sdx-top-beam 2.1s cubic-bezier(0.45, 0.05, 0.55, 0.95) infinite;
+}
+
+/* 商品图 / 参考图 光学扫描层 */
+.sdx-package .sdx-thumb[data-scanning] {
+    box-shadow:
+        inset 0 0 0 1px color-mix(in srgb, var(--ms-accent) 55%, transparent),
+        0 0 16px -6px color-mix(in srgb, var(--ms-accent) 52%, transparent);
+}
+
+.sdx-package .sdx-thumb[data-scanning] .sdx-thumb-remove {
+    z-index: 3;
+    opacity: 0.35;
+    cursor: not-allowed;
+}
+
+.sdx-thumb-scan {
+    position: absolute;
+    inset: 0;
+    z-index: 2;
+    overflow: hidden;
+    pointer-events: none;
+    border-radius: inherit;
+    background: linear-gradient(
+        180deg,
+        color-mix(in srgb, var(--ms-accent) 10%, transparent) 0%,
+        transparent 28%,
+        transparent 72%,
+        rgba(56, 189, 248, 0.1) 100%
+    );
+}
+
+.sdx-thumb-scan-beam {
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 0;
+    height: 2px;
+    background: linear-gradient(90deg, transparent 2%, var(--ms-accent) 26%, #ffffff 50%, #38bdf8 74%, transparent 98%);
+    box-shadow:
+        0 0 10px 2px color-mix(in srgb, var(--ms-accent) 82%, transparent),
+        0 -16px 24px -4px color-mix(in srgb, var(--ms-accent) 32%, transparent);
+    animation: sdx-thumb-laser 2.2s cubic-bezier(0.45, 0.05, 0.55, 0.95) infinite alternate;
+}
+
+.sdx-package .sdx-thumb[data-long] .sdx-thumb-scan-beam {
+    animation-duration: 2.8s;
+}
+
+.sdx-thumb-scan-corners {
+    position: absolute;
+    inset: 6px;
+    pointer-events: none;
+    background:
+        linear-gradient(var(--ms-accent), var(--ms-accent)) top left / 10px 2px no-repeat,
+        linear-gradient(var(--ms-accent), var(--ms-accent)) top left / 2px 10px no-repeat,
+        linear-gradient(var(--ms-accent), var(--ms-accent)) top right / 10px 2px no-repeat,
+        linear-gradient(var(--ms-accent), var(--ms-accent)) top right / 2px 10px no-repeat,
+        linear-gradient(var(--ms-accent), var(--ms-accent)) bottom left / 10px 2px no-repeat,
+        linear-gradient(var(--ms-accent), var(--ms-accent)) bottom left / 2px 10px no-repeat,
+        linear-gradient(var(--ms-accent), var(--ms-accent)) bottom right / 10px 2px no-repeat,
+        linear-gradient(var(--ms-accent), var(--ms-accent)) bottom right / 2px 10px no-repeat;
+    opacity: 0.78;
+    animation: sdx-corner-pulse 1.9s ease-in-out infinite alternate;
+}
+
+/* 分析中 HUD 卡片 */
+.sdx-analyze-hud {
+    display: grid;
+    gap: 8px;
+    padding: 9px 10px;
+    border-radius: 10px;
+    border: 1px solid color-mix(in srgb, var(--ms-accent) 30%, var(--ms-border));
+    background: color-mix(in srgb, var(--ms-accent) 5%, var(--ms-surface));
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.45);
+}
+
+html.dark .sdx-analyze-hud {
+    background: rgba(12, 16, 22, 0.72);
+    border-color: color-mix(in srgb, var(--ms-accent) 34%, rgba(255, 255, 255, 0.08));
+    box-shadow:
+        inset 0 1px 0 rgba(255, 255, 255, 0.05),
+        0 8px 20px -14px rgba(0, 0, 0, 0.72);
+}
+
+.sdx-analyze-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+}
+
+.sdx-analyze-orb {
+    position: relative;
+    display: inline-grid;
+    flex: none;
+    place-items: center;
+    width: 26px;
+    height: 26px;
+    color: var(--ms-accent-text);
+}
+
+html.dark .sdx-analyze-orb {
+    color: var(--ms-accent);
+}
+
+.sdx-analyze-orb-outer,
+.sdx-analyze-orb-inner {
+    position: absolute;
+    border-radius: 999px;
+    border: 1.5px solid transparent;
+    pointer-events: none;
+}
+
+.sdx-analyze-orb-outer {
+    inset: 0;
+    border-top-color: var(--ms-accent);
+    border-right-color: color-mix(in srgb, var(--ms-accent) 38%, transparent);
+    animation: sdx-orb-cw 1.4s linear infinite;
+}
+
+.sdx-analyze-orb-inner {
+    inset: 4px;
+    border-bottom-color: #38bdf8;
+    border-left-color: rgba(56, 189, 248, 0.35);
+    animation: sdx-orb-ccw 1.05s linear infinite;
+}
+
+.sdx-analyze-meta {
+    display: grid;
+    gap: 1px;
+    flex: 1;
+    min-width: 0;
+}
+
+.sdx-package .sdx-analyze-meta strong {
+    font-size: 11.5px;
+    font-weight: 600;
+    line-height: 1.3;
+    color: var(--ms-text);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.sdx-analyze-status {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    min-width: 0;
+    font-size: 10.5px;
+    line-height: 1.35;
+    color: var(--ms-muted);
+}
+
+.sdx-analyze-status > span {
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+}
+
+.sdx-analyze-dot {
+    flex: none;
+    width: 6px;
+    height: 6px;
+    border-radius: 999px;
+    background: var(--ms-accent);
+    box-shadow: 0 0 8px color-mix(in srgb, var(--ms-accent) 85%, transparent);
+    animation: sdx-live-dot 1.2s ease-in-out infinite;
+}
+
+.sdx-analyze-timer {
+    flex: none;
+    padding: 2px 6px;
+    border-radius: 999px;
+    border: 1px solid color-mix(in srgb, var(--ms-accent) 28%, var(--ms-border));
+    background: color-mix(in srgb, var(--ms-accent) 8%, var(--ms-surface));
+    color: var(--ms-accent-text);
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 10px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    line-height: 1.35;
+}
+
+html.dark .sdx-analyze-timer {
+    background: rgba(255, 255, 255, 0.04);
+    color: var(--ms-accent);
+}
+
+.sdx-analyze-progress {
+    position: relative;
+    height: 4px;
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--ms-text) 8%, transparent);
+    overflow: hidden;
+}
+
+.sdx-analyze-progress-fill {
+    position: relative;
+    display: block;
+    height: 100%;
+    border-radius: 999px;
+    background: linear-gradient(90deg, var(--ms-accent-strong), var(--ms-accent), #38bdf8);
+    box-shadow: 0 0 10px color-mix(in srgb, var(--ms-accent) 55%, transparent);
+    transition: width 360ms var(--ms-ease);
+    overflow: visible;
+}
+
+.sdx-analyze-progress-fill::after {
+    content: "";
+    position: absolute;
+    right: 0;
+    top: 50%;
+    width: 7px;
+    height: 7px;
+    border-radius: 999px;
+    background: #ffffff;
+    box-shadow: 0 0 8px 1.5px var(--ms-accent);
+    transform: translate(40%, -50%);
+}
+
+.sdx-analyze-progress-sheen {
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    overflow: hidden;
+    background: linear-gradient(90deg, transparent 0%, rgba(255, 255, 255, 0.55) 50%, transparent 100%);
+    background-size: 220% 100%;
+    animation: sdx-progress-sheen 1.6s ease-in-out infinite;
+}
+
+.sdx-analyze-steps {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(84px, 1fr));
+    gap: 4px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.sdx-analyze-step {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    min-width: 0;
+    padding: 3px 6px;
+    border-radius: 999px;
+    border: 1px solid var(--ms-border);
+    background: color-mix(in srgb, var(--ms-surface) 70%, transparent);
+    color: var(--ms-faint);
+    font-size: 10px;
+    line-height: 1.25;
+    transition:
+        border-color 180ms ease,
+        background-color 180ms ease,
+        color 180ms ease;
+}
+
+.sdx-analyze-step > span {
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+}
+
+.sdx-analyze-step-mark {
+    display: inline-grid;
+    flex: none;
+    place-items: center;
+    width: 11px;
+    height: 11px;
+    border-radius: 999px;
+    border: 1px solid currentColor;
+    font-style: normal;
+}
+
+.sdx-analyze-step[data-state="done"] {
+    border-color: color-mix(in srgb, var(--ms-accent) 34%, transparent);
+    background: color-mix(in srgb, var(--ms-accent) 10%, transparent);
+    color: var(--ms-accent-text);
+}
+
+.sdx-analyze-step[data-state="done"] .sdx-analyze-step-mark {
+    border-color: var(--ms-accent);
+    background: var(--ms-accent);
+    color: #0e1406;
+}
+
+.sdx-analyze-step[data-state="active"] {
+    border-color: color-mix(in srgb, var(--ms-accent) 55%, var(--ms-border));
+    background: color-mix(in srgb, var(--ms-accent) 12%, var(--ms-surface));
+    color: var(--ms-text);
+    font-weight: 500;
+}
+
+.sdx-analyze-step[data-state="active"] .sdx-analyze-step-mark {
+    border-color: var(--ms-accent);
+    background: var(--ms-accent);
+    box-shadow: 0 0 6px color-mix(in srgb, var(--ms-accent) 85%, transparent);
+    animation: sdx-live-dot 1.1s ease-in-out infinite;
+}
+
+/* 字段玻璃流光骨架占位 */
 .sdx-package .sdx-info-placeholder {
     display: block;
     width: 92%;
-    height: 8px;
+    height: 9px;
     margin: 4px 0;
     border-radius: var(--r-sm);
-    background: var(--ms-hover);
-    animation: sdx-info-think 1.35s ease-in-out infinite alternate;
+    background: linear-gradient(
+        90deg,
+        var(--ms-hover) 0%,
+        color-mix(in srgb, var(--ms-accent) 24%, var(--ms-hover)) 45%,
+        rgba(56, 189, 248, 0.16) 55%,
+        var(--ms-hover) 92%
+    );
+    background-size: 220% 100%;
+    animation: sdx-field-shimmer 1.6s ease-in-out infinite;
 }
 
 .sdx-package .sdx-info-placeholder[data-short] {
     width: 60%;
-    animation-delay: 160ms;
 }
 
-@keyframes sdx-info-think {
+.sdx-package .sdx-info-placeholder[data-row="1"] {
+    animation-delay: 180ms;
+}
+
+.sdx-package .sdx-info-placeholder[data-row="2"] {
+    animation-delay: 340ms;
+}
+
+@keyframes sdx-field-shimmer {
+    0% {
+        background-position: 120% 0;
+    }
+    100% {
+        background-position: -120% 0;
+    }
+}
+
+@keyframes sdx-analyze-drift {
     from {
-        opacity: 0.45;
+        transform: translate3d(-4%, -3%, 0) scale(0.96);
     }
     to {
+        transform: translate3d(4%, 3%, 0) scale(1.04);
+    }
+}
+
+@keyframes sdx-top-beam {
+    0% {
+        transform: translateX(-110%);
+        opacity: 0.4;
+    }
+    45% {
         opacity: 1;
+    }
+    100% {
+        transform: translateX(260%);
+        opacity: 0.35;
+    }
+}
+
+@keyframes sdx-thumb-laser {
+    0% {
+        top: 3%;
+        opacity: 0.72;
+    }
+    100% {
+        top: 94%;
+        opacity: 1;
+    }
+}
+
+@keyframes sdx-corner-pulse {
+    from {
+        opacity: 0.48;
+    }
+    to {
+        opacity: 0.96;
+    }
+}
+
+@keyframes sdx-orb-cw {
+    to {
+        transform: rotate(360deg);
+    }
+}
+
+@keyframes sdx-orb-ccw {
+    to {
+        transform: rotate(-360deg);
+    }
+}
+
+@keyframes sdx-live-dot {
+    0%,
+    100% {
+        opacity: 0.55;
+        transform: scale(0.9);
+    }
+    50% {
+        opacity: 1;
+        transform: scale(1.15);
+    }
+}
+
+@keyframes sdx-progress-sheen {
+    0% {
+        background-position: 120% 0;
+    }
+    100% {
+        background-position: -120% 0;
+    }
+}
+
+@keyframes sdx-btn-sheen {
+    0% {
+        transform: translateX(-110%);
+    }
+    100% {
+        transform: translateX(120%);
     }
 }
 
@@ -535,7 +1076,7 @@
 @container package-form (max-width: 485px) {
     .sdx-package-media {
         grid-template-columns: repeat(2, minmax(0, 1fr));
-        grid-template-rows: auto minmax(172px, auto) auto auto;
+        grid-template-rows: auto minmax(158px, auto) auto auto;
     }
 
     .sdx-package-reference {
@@ -544,6 +1085,9 @@
     .sdx-package .sdx-info {
         grid-column: 1 / -1;
         grid-row: 4;
+    }
+    .sdx-package .sdx-info dl.sdx-info-grid {
+        grid-template-columns: 1fr;
     }
 }
 
@@ -593,7 +1137,18 @@
     .sdx-brief {
         transition: none;
     }
-    .sdx-package .sdx-info-placeholder {
+    .sdx-package .sdx-info-placeholder,
+    .sdx-analyze-ambient,
+    .sdx-analyze-top-beam,
+    .sdx-thumb-scan-beam,
+    .sdx-thumb-scan-corners,
+    .sdx-analyze-orb-outer,
+    .sdx-analyze-orb-inner,
+    .sdx-analyze-dot,
+    .sdx-analyze-progress-sheen,
+    .sdx-analyze-step[data-state="active"] .sdx-analyze-step-mark,
+    .sdx-recognize-spin,
+    .sdx-info-actions .sdx-recognize[data-analyzing]::after {
         animation: none;
     }
 

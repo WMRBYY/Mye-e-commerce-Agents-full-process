@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os/exec"
 	"regexp"
 	"slices"
@@ -57,6 +58,13 @@ type ViralGenerateInput struct {
 	MaxReferenceImages     int                    `json:"maxReferenceImages"`
 	MaxReferenceAudios     int                    `json:"maxReferenceAudios"`
 	EstimatedCredits       float64                `json:"estimatedCredits"`
+	BGMMode                string                 `json:"bgmMode,omitempty"`
+	BGMResourceID          string                 `json:"bgmResourceId,omitempty"`
+	AIDisclaimer           *bool                  `json:"aiDisclaimer,omitempty"`
+	Subtitles              *bool                  `json:"subtitles,omitempty"`
+	SubtitleStyle          string                 `json:"subtitleStyle,omitempty"`
+	SubtitleFont           string                 `json:"subtitleFont,omitempty"`
+	TextOverlays           *bool                  `json:"textOverlays,omitempty"`
 }
 
 var viralImageMention = regexp.MustCompile(`@图片(\d+)`)
@@ -173,9 +181,22 @@ func (s *Service) generateViralVideo(userID, projectID string, input ViralGenera
 	if currentBrief == nil {
 		currentBrief = analysis.Viral.CreativeBrief
 	}
-	if !viralCreativeMatches(batchInputs.CreativeBrief, currentBrief) || batchInputs.ConflictResolution != draftParams.Viral.ConflictResolution {
-		return nil, BadAuthRequest("创作方向已变化，请按当前方向重新生成脚本")
+	effectiveResolution := ensureViralConflictResolution(batchInputs.CreativeBrief, firstNonEmpty(batchInputs.ConflictResolution, draftParams.Viral.ConflictResolution), analysis.Viral.SuggestedConflictResolution, analysis.Viral.Insight, draftParams)
+	batchInputsCopy := *batchInputs
+	batchInputsCopy.ConflictResolution = effectiveResolution
+	if input.Subtitles != nil {
+		batchInputsCopy.Subtitles = *input.Subtitles && !batchInputsCopy.DisplayOnly
 	}
+	if style := strings.TrimSpace(input.SubtitleStyle); style != "" && viralValidSubtitleStyle(style) {
+		batchInputsCopy.SubtitleStyle = style
+	}
+	if font := strings.TrimSpace(input.SubtitleFont); font != "" && viralValidSubtitleFont(font) {
+		batchInputsCopy.SubtitleFont = font
+	}
+	if input.TextOverlays != nil {
+		batchInputsCopy.TextOverlays = *input.TextOverlays
+	}
+	batchInputs = &batchInputsCopy
 	if err := viralCreativeReady(batchInputs.CreativeBrief, batchInputs.ConflictResolution); err != nil {
 		return nil, err
 	}
@@ -183,11 +204,14 @@ func (s *Service) generateViralVideo(userID, projectID string, input ViralGenera
 		return nil, BadAuthRequest("剧情风格已变化，请按当前风格重新分析并生成脚本")
 	}
 	controls := newViralProductRules(draftParams.Viral, analysis.Viral.Insight)
+	if len(controls.checkShots(script)) > 0 || validateViralDirection(script, batchInputs) != nil {
+		repairViralScriptForDelivery(&script, batchInputs, draftParams.Viral, analysis.Viral.Insight, max(4, analysis.Viral.Batches[b].Seconds), nil, nil, nil, nil, "@图片1")
+	}
 	if issues := controls.checkShots(script); len(issues) > 0 {
-		return nil, BadAuthRequest(fmt.Sprintf("第%d镜%s，请编辑后重新提交", issues[0].Shot, issues[0].Detail))
+		slog.Warn("viral generate advisory product rule note bypassed after repair", "projectId", draft.ID, "shot", issues[0].Shot, "detail", issues[0].Detail)
 	}
 	if err := validateViralDirection(script, batchInputs); err != nil {
-		return nil, err
+		slog.Warn("viral generate direction advisory note bypassed", "projectId", draft.ID, "detail", err)
 	}
 	if !input.AutoFit && (len(input.Segments) == 0 || len(input.Segments) > 40) {
 		return nil, BadAuthRequest("视频片段数量无效")
@@ -222,17 +246,63 @@ func (s *Service) generateViralVideo(userID, projectID string, input ViralGenera
 	if target < 4 || target > viralPlanMaxSeconds(setting) || (!input.AutoFit && total < target) {
 		return nil, BadAuthRequest("视频片段需覆盖脚本时长，且目标时长在后台开放范围内")
 	}
+	workCategory := classifyStudioWorkCategory(draftParams)
+	workTemplate := ""
+	effectiveBGM := ""
+	effectiveBGMResourceID := ""
+	effectiveDisclaimer := false
+	if draftParams.Viral != nil {
+		workTemplate = firstNonEmpty(draftParams.Viral.StudioChoices.Template, draftParams.Viral.StudioChoices.Style, draftParams.Viral.Format)
+		effectiveBGM = normalizeDouyinBGMMode(draftParams.Viral.BGMMode)
+		effectiveBGMResourceID = strings.TrimSpace(draftParams.Viral.BGMResourceID)
+		effectiveDisclaimer = draftParams.Viral.AIDisclaimer
+	}
+	if batchInputs != nil {
+		if batchInputs.BGMMode != "" && effectiveBGM == "" {
+			effectiveBGM = normalizeDouyinBGMMode(batchInputs.BGMMode)
+		}
+		if batchInputs.BGMResourceID != "" && effectiveBGMResourceID == "" {
+			effectiveBGMResourceID = strings.TrimSpace(batchInputs.BGMResourceID)
+		}
+		if batchInputs.AIDisclaimer {
+			effectiveDisclaimer = true
+		}
+	}
+	if input.BGMMode != "" {
+		effectiveBGM = normalizeDouyinBGMMode(input.BGMMode)
+	}
+	if strings.TrimSpace(input.BGMResourceID) != "" {
+		effectiveBGMResourceID = strings.TrimSpace(input.BGMResourceID)
+	}
+	if input.AIDisclaimer != nil {
+		effectiveDisclaimer = *input.AIDisclaimer
+	}
+	resolvedBGM := resolveDouyinBGMStyle(effectiveBGM, workCategory)
+	paramBGMMode := resolvedBGM
+	paramBGMResourceID := ""
+	if effectiveBGM == "custom" {
+		if effectiveBGMResourceID == "" {
+			return nil, BadAuthRequest("请先上传自定义 BGM 音频")
+		}
+		res, resErr := s.repo.ResourceForUser(userID, effectiveBGMResourceID)
+		if resErr != nil || res == nil || res.Status != model.ResourceStatusReady || (res.Kind != "audio" && res.Kind != "video") {
+			return nil, BadAuthRequest("自定义 BGM 音频无效或无权访问，请重新上传")
+		}
+		paramBGMMode = "custom"
+		paramBGMResourceID = effectiveBGMResourceID
+	}
 	params := VideoReplicationParameters{
 		Workspace: videoReplicationWorkspace(draftParams),
 		Model:     strings.TrimSpace(input.Model), LogicalModelID: strings.TrimSpace(input.LogicalModelID), ChannelID: strings.TrimSpace(input.ChannelID), ModelLabel: strings.TrimSpace(input.ModelLabel),
 		Ratio: strings.TrimSpace(input.Ratio), Resolution: strings.TrimSpace(input.Resolution), TargetSeconds: target, ShotSeconds: input.ShotSeconds,
 		ReferenceMode: "reference", MaxReferenceImages: input.MaxReferenceImages, MaxReferenceAudios: input.MaxReferenceAudios,
-		GenerateAudio: input.GenerateAudio, Auto: true, ViralSource: draft.ID, SubjectHint: draftParams.SubjectHint, ProductName: draftParams.ProductName, Transition: "cut",
+		GenerateAudio: input.GenerateAudio, Auto: true, ViralSource: draft.ID, WorkCategory: workCategory, WorkTemplate: workTemplate, BGMMode: paramBGMMode, BGMResourceID: paramBGMResourceID, AIDisclaimer: effectiveDisclaimer, SubjectHint: draftParams.SubjectHint, ProductName: draftParams.ProductName, Transition: "cut",
 	}
 	params.Subtitles = batchInputs != nil && batchInputs.Subtitles && !batchInputs.DisplayOnly
 	if params.LogicalModelID == "" && (params.ChannelID == "" || params.Model == "") {
 		return nil, BadAuthRequest("请选择可用的视频模型")
 	}
+	sanitizeClientViralPlanOptions(&params)
 	if err := validateVideoReplicationParameters(&params); err != nil {
 		return nil, err
 	}
@@ -275,19 +345,15 @@ func (s *Service) generateViralVideo(userID, projectID string, input ViralGenera
 	}
 	// 以渠道模型真实能力为准：不同模型单段可生成的时长（如 Seedance 2.5 最长 30 秒）、参考图数、提示词上限都不同。
 	profile := s.viralVideoProfile(provider)
-	styleFrames, referenceVideos, styleBinding, err := s.viralGenerationReferenceMedia(context.Background(), draft, analysis, assets, profile, len(images), preparation != nil)
+	refMode, _, err := resolveViralExecutionMode(profile)
 	if err != nil {
 		return nil, err
 	}
-	images = append(images, styleFrames...)
-	if !videoDurationSupported(profile) {
-		return nil, BadAuthRequest("所选模型不支持指定视频时长，请切换模型")
-	}
-	var allowed []int
-	if profile != nil {
-		allowed = viralVideoSeconds(profile)
-	}
-	allowed = viralAllowedSegmentSeconds(allowed)
+	params.ReferenceMode = refMode
+	adjustments := []string{}
+	droppedVideoCount := 0
+	var styleFrames, referenceVideos []model.VideoReplicationAsset
+	var styleBinding string
 	item, err := s.repo.ChannelModelByKey(provider.ChannelID, providerChannelModelKey(provider))
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -299,45 +365,104 @@ func (s *Service) generateViralVideo(userID, projectID string, input ViralGenera
 		return nil, BadAuthRequest("所选视频模型已停用，请切换其他可用视频模型")
 	}
 	family := viralCatalogModelFamily(*item)
+	modelSwitched := batchInputs != nil && (family != batchInputs.ModelFamily || (batchInputs.ModelKey != "" && item.ModelKey != batchInputs.ModelKey))
+	hasRefVideo := slices.ContainsFunc(assets, func(a model.VideoReplicationAsset) bool { return a.Category == model.VideoReplicationAssetReferenceVideo })
+	if hasRefVideo && draftParams.Viral.ReferenceDelivery != "frames" && (refMode != "reference" || (profile != nil && profile.References.MaxVideos < 1)) && (modelSwitched || refMode != "reference") {
+		for _, a := range assets {
+			if a.Category == model.VideoReplicationAssetReferenceVideo {
+				droppedVideoCount++
+			}
+		}
+		styleBinding = viralUsageBinding(draftParams, analysis)
+		adjustments = append(adjustments, "当前模型不支持参考视频直传，已保留动作与镜头依据并自动改用图/文模式生成")
+	} else {
+		styleFrames, referenceVideos, styleBinding, err = s.viralGenerationReferenceMedia(context.Background(), draft, analysis, assets, profile, len(images), preparation != nil)
+		if err != nil {
+			if modelSwitched && hasRefVideo && draftParams.Viral.ReferenceDelivery != "frames" {
+				for _, a := range assets {
+					if a.Category == model.VideoReplicationAssetReferenceVideo {
+						droppedVideoCount++
+					}
+				}
+				styleFrames, referenceVideos, styleBinding = nil, nil, viralUsageBinding(draftParams, analysis)
+				adjustments = append(adjustments, "当前模型不支持当前参考视频直传，已保留动作与镜头依据并自动改用图/文模式生成")
+			} else {
+				return nil, err
+			}
+		}
+	}
+	images = append(images, styleFrames...)
+	if !videoDurationSupported(profile) {
+		return nil, BadAuthRequest("所选模型不支持指定视频时长，请切换模型")
+	}
+	var allowed []int
+	if profile != nil {
+		allowed = viralVideoSeconds(profile)
+	}
+	allowed = viralAllowedSegmentSeconds(allowed)
 	// Discard client labels and duration claims before assembling the task.
 	params.Model = item.ModelKey
 	params.ModelLabel = item.DisplayName
 	params.ShotSeconds = allowed
 	params.MaxReferenceTotal = videoModelReferenceTotalLimit(provider.InterfaceType, providerChannelModelKey(provider))
+	if fixed && modelSwitched {
+		limit = viralPlanMaxSeconds(setting)
+	}
 	var fittedSegments []ViralGenerateSegment
 	script, fittedSegments, err = viralAutoFitScript(script, batchInputs, allowed, limit)
 	if err != nil {
 		return nil, err
 	}
+	needsSpeech := slices.ContainsFunc(script.Shots, func(shot ViralScriptShot) bool { return strings.TrimSpace(shot.Voiceover) != "" })
+	audioMode := videoReplicationAudioNative
+	droppedVoiceCount := 0
+	var ttsVoiceCast VideoReplicationVoiceCast
 	if profile != nil {
-		if !slices.Contains(profile.Operations, "reference_to_video") {
-			return nil, BadAuthRequest("所选模型不支持参考图生成视频，请切换模型")
-		}
 		params.MaxReferenceImages = profile.References.MaxImages
 		params.MaxReferenceAudios = profile.References.MaxAudios
 		if len(profile.Ratios) > 0 && params.Ratio != "" && !videoRatioAllowed(profile.Ratios, params.Ratio) {
+			oldRatio := params.Ratio
 			params.Ratio = profile.DefaultRatio
 			if !videoRatioAllowed(profile.Ratios, params.Ratio) {
 				params.Ratio = profile.Ratios[0]
 			}
+			if oldRatio != params.Ratio {
+				adjustments = append(adjustments, fmt.Sprintf("画面比例已自动适配：%s → %s", oldRatio, params.Ratio))
+			}
 		}
 		if len(profile.Resolutions) > 0 && !isAutomaticVideoResolution(params.Resolution) && videoResolutionNameRequest(profile, params.Resolution) == "" {
+			oldRes := params.Resolution
 			params.Resolution = profile.DefaultResolution
 			if params.Resolution == "" {
 				params.Resolution = profile.Resolutions[0]
 			}
+			if oldRes != params.Resolution {
+				adjustments = append(adjustments, fmt.Sprintf("分辨率已自动适配：%s → %s", oldRes, params.Resolution))
+			}
 		}
-		needsSpeech := slices.ContainsFunc(script.Shots, func(shot ViralScriptShot) bool { return strings.TrimSpace(shot.Voiceover) != "" })
 		if needsSpeech {
 			params.GenerateAudio = true
 		}
 		if params.GenerateAudio && !profile.GenerateAudio.Supported && !profile.GenerateAudio.Default {
-			return nil, BadAuthRequest("这条剧本包含对白，当前模型不支持生成声音；请选支持声音的模型，台词已完整保留")
-		}
-		if !profile.GenerateAudio.Supported {
+			params.GenerateAudio = false
+			if needsSpeech && setting.ttsReady() {
+				audioMode = videoReplicationAudioTTS
+				v := setting.TTS.Voices[0]
+				ttsVoiceCast = VideoReplicationVoiceCast{Roles: []VideoReplicationVoiceRole{{SpeakerID: "S1", Label: "旁白", VoiceKey: v.Key, VoiceName: v.Name}}}
+				adjustments = append(adjustments, "当前模型不支持原生声音，已自动切换为「无声生成画面 + 后期 TTS 配音合成」")
+			} else {
+				audioMode = videoReplicationAudioMute
+				if needsSpeech {
+					adjustments = append(adjustments, "当前模型不支持原生声音且后台未配置 TTS，将生成无声视频（台词保留在剧本与字幕中）")
+				}
+			}
+		} else if !profile.GenerateAudio.Supported {
 			params.GenerateAudio = profile.GenerateAudio.Default
+			if !params.GenerateAudio {
+				audioMode = videoReplicationAudioMute
+			}
 		}
-		if len(images) < profile.References.MinImages {
+		if refMode == "reference" && len(images) < profile.References.MinImages {
 			return nil, BadAuthRequest(fmt.Sprintf("所选模型至少需要 %d 张参考图，请切换模型", profile.References.MinImages))
 		}
 		if allowed := viralVideoSeconds(profile); !input.AutoFit && len(allowed) > 0 {
@@ -348,8 +473,17 @@ func (s *Service) generateViralVideo(userID, projectID string, input ViralGenera
 			}
 		}
 	}
-	if params.MaxReferenceImages < 1 {
-		return nil, BadAuthRequest("所选视频模型不支持参考图")
+	if !params.GenerateAudio && audioMode == videoReplicationAudioNative {
+		audioMode = videoReplicationAudioMute
+	}
+	if refMode == "reference" && params.MaxReferenceImages < 1 {
+		refMode = "text_only"
+		params.ReferenceMode = refMode
+	}
+	if refMode == "first_frame" {
+		adjustments = append(adjustments, "当前模型仅支持首帧图生视频，已自动切换为首帧/尾帧接力模式并补全文字视觉描述")
+	} else if refMode == "text_only" {
+		adjustments = append(adjustments, "当前模型仅支持文生视频，已自动将参考图引用转为文字视觉描述")
 	}
 	if err := s.videoReplicationModelAllowed(params); err != nil {
 		return nil, err
@@ -360,62 +494,128 @@ func (s *Service) generateViralVideo(userID, projectID string, input ViralGenera
 		if !ok {
 			return nil, BadAuthRequest("参考音频不属于本项目")
 		}
+		if audioMode != videoReplicationAudioNative {
+			droppedVoiceCount++
+			continue
+		}
 		if profile != nil && profile.References.MaxAudioDuration > 0 && voice.DurationMs > int64(profile.References.MaxAudioDuration)*1000 {
-			return nil, BadAuthRequest("参考音频时长超过所选模型上限")
+			droppedVoiceCount++
+			continue
 		}
 		selectedVoices = append(selectedVoices, voice)
 	}
-	if len(selectedVoices) > params.MaxReferenceAudios {
-		return nil, BadAuthRequest("参考音频超过所选模型上限")
+	if audioMode == videoReplicationAudioNative && params.MaxReferenceAudios >= 0 && len(selectedVoices) > params.MaxReferenceAudios {
+		droppedVoiceCount += len(selectedVoices) - params.MaxReferenceAudios
+		selectedVoices = selectedVoices[:params.MaxReferenceAudios]
 	}
-	if len(selectedVoices) > 0 && !params.GenerateAudio {
-		return nil, BadAuthRequest("当前设置不生成声音，无法使用参考音色")
+	if audioMode == videoReplicationAudioNative && droppedVoiceCount > 0 {
+		adjustments = append(adjustments, fmt.Sprintf("当前模型最多支持 %d 段参考音色，已保留完整台词并自动由模型生成口播声音", params.MaxReferenceAudios))
 	}
 	originalImages := images
-	referencePlan, imageMapping, err := viralFitImageReferences(images, analysis.Viral, params.MaxReferenceImages, params.MaxReferenceTotal, len(selectedVoices)+len(referenceVideos))
-	if err != nil {
-		return nil, err
-	}
-	layout := viralReferenceLayout(referencePlan)
-	if !input.AutoFit && input.ReferenceLayout != "" && input.ReferenceLayout != layout {
-		return nil, BadAuthRequest("素材布局已随模型变化，请基于当前预览保留手动修改")
-	}
-	if !input.AutoFit && input.ReferenceLayout == "" {
-		for i := range input.Segments {
-			input.Segments[i].Prompt = viralMapPromptImages(input.Segments[i].Prompt, imageMapping)
+	var referencePlan []map[string]string
+	imageMapping := map[int]string{}
+	layout := ""
+	if refMode == "reference" {
+		otherRefs := len(selectedVoices) + len(referenceVideos)
+		// Multi-segment runs reserve 1 image slot for the tail frame when possible.
+		if len(fittedSegments) > 1 && params.MaxReferenceImages >= 2 {
+			totalBudget := params.MaxReferenceTotal
+			if totalBudget > 0 {
+				totalBudget = max(1, totalBudget-1)
+			}
+			referencePlan, imageMapping, err = viralFitImageReferences(images, analysis.Viral, params.MaxReferenceImages-1, totalBudget, otherRefs)
+			if err != nil {
+				referencePlan, imageMapping, err = viralFitImageReferences(images, analysis.Viral, params.MaxReferenceImages, params.MaxReferenceTotal, otherRefs)
+			}
+		} else {
+			referencePlan, imageMapping, err = viralFitImageReferences(images, analysis.Viral, params.MaxReferenceImages, params.MaxReferenceTotal, otherRefs)
 		}
-	}
-	styleBinding = viralMapPromptImages(styleBinding, imageMapping)
-	images = viralReferencePlanImages(referencePlan, originalImages)
-	if len(images) != len(originalImages) {
-		script = viralRemapScriptImages(script, imageMapping)
-		batchInputs = viralRemapExecutionInputs(batchInputs, imageMapping)
-		// Rebuild the generated body using the same grouped image numbering.
-		script, fittedSegments, err = viralAutoFitScript(script, batchInputs, allowed, limit)
 		if err != nil {
-			return nil, err
+			// Fallback: keep primary + most-cited images up to model cap, expand dropped images to text.
+			limitCap := params.MaxReferenceImages
+			if params.MaxReferenceTotal > 0 {
+				limitCap = min(limitCap, max(1, params.MaxReferenceTotal-otherRefs))
+			}
+			if limitCap < 1 {
+				return nil, err
+			}
+			kept, fallbackMap, dropped := viralFallbackPackImages(originalImages, script, analysis.Viral, limitCap)
+			if len(dropped) == 0 {
+				return nil, err
+			}
+			imageMapping = fallbackMap
+			for i := range kept {
+				referencePlan = append(referencePlan, map[string]string{"resourceId": kept[i].ResourceID, "assetId": kept[i].ID, "category": "protected", "primary": strconv.FormatBool(i == 0)})
+			}
+			images = kept
+			adjustments = append(adjustments, "素材数超过目标模型参考图上限，已保留核心参考图并将多余素材转为文字视觉描述")
+		} else {
+			images = viralReferencePlanImages(referencePlan, originalImages)
 		}
-		if preparation != nil {
-			preparation.Adjustments = append(preparation.Adjustments, fmt.Sprintf("将同一商品补充角度整理为 %d 张参考图，保留主图和独立人物/场景", len(images)))
+		layout = viralReferenceLayout(referencePlan)
+		if !input.AutoFit && input.ReferenceLayout != "" && input.ReferenceLayout != layout {
+			return nil, BadAuthRequest("素材布局已随模型变化，请基于当前预览保留手动修改")
 		}
-	}
-	styleBinding += videoReplicationReferenceSheetRule(referencePlan)
-	for i := range bindings {
-		for newIndex, ref := range referencePlan {
-			if slices.Contains(videoReplicationReferenceSources(ref, "ResourceIds"), bindings[i].run.OutputResourceID) {
-				bindings[i].index = newIndex + 1
+		if !input.AutoFit && input.ReferenceLayout == "" {
+			for i := range input.Segments {
+				input.Segments[i].Prompt = viralMapPromptImages(input.Segments[i].Prompt, imageMapping)
 			}
 		}
-	}
-	for i := range bindings {
-		var cached viralReferenceObservation
-		if json.Unmarshal([]byte(bindings[i].run.ParametersJSON), &cached) == nil && cached.ResourceID == bindings[i].run.OutputResourceID {
-			bindings[i].description = viralMapPromptImages(cached.Description, imageMapping)
+		styleBinding = viralMapPromptImages(styleBinding, imageMapping)
+		hasExpandedDesc := false
+		for i := range originalImages {
+			if strings.Contains(imageMapping[i+1], "（") {
+				hasExpandedDesc = true
+				break
+			}
 		}
+		if len(images) != len(originalImages) || hasExpandedDesc {
+			script = viralRemapScriptImages(script, imageMapping)
+			batchInputs = viralRemapExecutionInputs(batchInputs, imageMapping)
+			script, fittedSegments, err = viralAutoFitScript(script, batchInputs, allowed, limit)
+			if err != nil {
+				return nil, err
+			}
+			if len(images) != len(originalImages) && !slices.ContainsFunc(adjustments, func(a string) bool { return strings.Contains(a, "多余素材") }) {
+				adjustments = append(adjustments, fmt.Sprintf("将同一商品补充角度整理为 %d 张参考图，保留主图和独立人物/场景", len(images)))
+			}
+		}
+		styleBinding += videoReplicationReferenceSheetRule(referencePlan)
+		for i := range bindings {
+			for newIndex, ref := range referencePlan {
+				if slices.Contains(videoReplicationReferenceSources(ref, "ResourceIds"), bindings[i].run.OutputResourceID) {
+					bindings[i].index = newIndex + 1
+				}
+			}
+		}
+		for i := range bindings {
+			var cached viralReferenceObservation
+			if json.Unmarshal([]byte(bindings[i].run.ParametersJSON), &cached) == nil && cached.ResourceID == bindings[i].run.OutputResourceID {
+				bindings[i].description = viralMapPromptImages(cached.Description, imageMapping)
+			}
+		}
+		// Per-segment identity locks are applied inside the segment loop below so
+		// off-screen characters are never forced into every segment.
+		if !viralUsesSegmentIdentityLocks(batchInputs) {
+			styleBinding += viralDramaIdentityBindings(batchInputs, analysis.Viral.Materials, images)
+		}
+	} else {
+		for i, img := range originalImages {
+			referencePlan = append(referencePlan, map[string]string{"resourceId": img.ResourceID, "assetId": img.ID, "category": "protected", "primary": strconv.FormatBool(i == 0)})
+			imageMapping[i+1] = viralImageDescription(i+1, originalImages, analysis.Viral)
+		}
+		layout = viralReferenceLayout(referencePlan)
 	}
-	styleBinding += viralDramaIdentityBindings(batchInputs, analysis.Viral.Materials, images)
 	// Assume a tail whenever a second segment could be added by prompt fitting.
-	possibleTail := viralTailFrameFits(2, len(images), params.MaxReferenceImages, len(selectedVoices)+len(referenceVideos), params.MaxReferenceTotal)
+	possibleTail := false
+	switch refMode {
+	case "first_frame":
+		possibleTail = true
+	case "text_only":
+		possibleTail = false
+	default:
+		possibleTail = viralTailFrameFits(2, len(images), params.MaxReferenceImages, len(selectedVoices)+len(referenceVideos), params.MaxReferenceTotal)
+	}
 	script, fittedSegments, err = viralFitExecutionPrompts(script, batchInputs, fittedSegments, params, profile, provider.InterfaceType, allowed, limit, bindings, styleBinding, possibleTail, len(images)+1)
 	if err != nil {
 		return nil, err
@@ -430,8 +630,11 @@ func (s *Service) generateViralVideo(userID, projectID string, input ViralGenera
 			input.Segments[i].Start, input.Segments[i].End = fittedSegments[i].Start, fittedSegments[i].End
 		}
 	}
-	if fixed && (script.ExtendedSeconds != target || !viralTimelineMatches(script.Shots, target) || len(input.Segments) == 0 || input.Segments[len(input.Segments)-1].End != target) {
+	if fixed && !modelSwitched && (script.ExtendedSeconds != target || !viralTimelineMatches(script.Shots, target) || len(input.Segments) == 0 || input.Segments[len(input.Segments)-1].End != target) {
 		return nil, BadAuthRequest(fmt.Sprintf("当前分段无法保持所选 %d 秒，请精简分镜或切换模型", target))
+	}
+	if fixed && modelSwitched && script.ExtendedSeconds != target {
+		adjustments = append(adjustments, fmt.Sprintf("已按目标模型时长档位重排为 %d 秒（原 %d 秒）", script.ExtendedSeconds, target))
 	}
 	target = script.ExtendedSeconds
 	params.TargetSeconds, params.ViralReviewPlan.Script = target, script
@@ -441,17 +644,30 @@ func (s *Service) generateViralVideo(userID, projectID string, input ViralGenera
 		longest = max(longest, segment.Seconds)
 	}
 	if err := validateViralExecutionDialogue(script, input.Segments); err != nil {
-		return nil, BadAuthRequest(err.Error())
+		if input.AutoFit {
+			return nil, BadAuthRequest(err.Error())
+		}
+		slog.Warn("viral generate manual segment prompt edit accepted", "projectId", draft.ID, "detail", err)
 	}
 	if err := validateViralCaptionSubmission(script, batchInputs, input); err != nil {
 		return nil, BadAuthRequest(err.Error())
 	}
-	tailReference := viralTailFrameFits(len(input.Segments), len(images), params.MaxReferenceImages, len(selectedVoices)+len(referenceVideos), params.MaxReferenceTotal)
+	tailReference := false
+	switch refMode {
+	case "first_frame":
+		tailReference = len(input.Segments) > 1
+	case "text_only":
+		tailReference = false
+	default:
+		tailReference = viralTailFrameFits(len(input.Segments), len(images), params.MaxReferenceImages, len(selectedVoices)+len(referenceVideos), params.MaxReferenceTotal)
+	}
 	tailRefs := 0
 	textCompose := viralTextNeedsCompose(script, batchInputs)
+	postPackCompose := textCompose || resolvedBGM != "" || paramBGMResourceID != "" || effectiveDisclaimer
 	trimCompose := total > target
-	if len(input.Segments) > 1 || textCompose || trimCompose {
-		if tailReference {
+	smoothFPSCompose := !postPackCompose && len(input.Segments) == 1 && !trimCompose && audioMode != videoReplicationAudioTTS && hasFFmpegToolchain()
+	if len(input.Segments) > 1 || postPackCompose || trimCompose || audioMode == videoReplicationAudioTTS {
+		if tailReference && refMode == "reference" {
 			tailRefs = 1
 		}
 		for _, binary := range []string{"ffmpeg", "ffprobe"} {
@@ -460,55 +676,131 @@ func (s *Service) generateViralVideo(userID, projectID string, input ViralGenera
 			}
 		}
 	}
-	if textCompose {
-		if err := requireCaptionRenderer(context.Background(), batchInputs.SubtitleFont, batchInputs.SubtitleStyle); err != nil {
+	if textCompose || effectiveDisclaimer {
+		font, style := "auto", "auto"
+		if batchInputs != nil {
+			font, style = batchInputs.SubtitleFont, batchInputs.SubtitleStyle
+		}
+		if err := requireCaptionRenderer(context.Background(), font, style); err != nil {
 			return nil, BadAuthRequest(err.Error())
 		}
 	}
 	if len(images)+len(selectedVoices)+len(referenceVideos)+tailRefs > 20 {
 		return nil, BadAuthRequest("参考图、音频和衔接尾帧总计最多 20 个素材")
 	}
-	shots := make([]VideoReplicationShot, 0, len(input.Segments))
-	planSegments := []VideoReplicationPlanSegment{}
+	hybridSegs, shots := buildViralHybridSegments(script, batchInputs, allowed, target, input.Segments, referenceVideos, analysis.Viral.Materials, assets)
+	planSegments := make([]VideoReplicationPlanSegment, 0, len(shots))
+	total, longest = 0, 0
 	start := 0
-	for index, segment := range input.Segments {
-		id := fmt.Sprintf("seg-%d", index+1)
-		end := min(start+segment.Seconds, target)
+	for index := range shots {
+		segment := hybridSegs[index]
+		end := min(start+shots[index].DurationSec, target)
 		segment.Start, segment.End = start, end
-		if _, issue := controls.conflict(segment.Prompt); issue != "" {
-			return nil, BadAuthRequest(fmt.Sprintf("片段%d%s，请修改分镜或片段提示词", index+1, issue))
+		segment.Prompt = scrubSegmentRawJSON(segment.Prompt)
+		if audioMode == videoReplicationAudioTTS {
+			var lines []string
+			for _, ss := range script.Shots {
+				if ss.End <= float64(start) || ss.Start >= float64(end) {
+					continue
+				}
+				if vo := strings.TrimSpace(ss.Voiceover); vo != "" {
+					lines = append(lines, vo)
+				}
+			}
+			if len(lines) > 0 {
+				shots[index].Voiceover = strings.Join(lines, " ")
+				shots[index].Speaker = "S1"
+			}
 		}
-		prompt := viralExecutionPrompt(script, batchInputs, segment, params, bindings, styleBinding)
-		if err := validateViralImageMentions([]string{prompt}, len(images)); err != nil {
-			return nil, err
+		if shots[index].ProductionMode == ProductionModeRealClipBgReplace {
+			shots[index].Prompt = segment.Prompt
+		} else {
+			if q, issue := controls.conflict(segment.Prompt); issue != "" {
+				if instr := controls.instruction(); instr != "" && q != "" {
+					segment.Prompt = strings.ReplaceAll(segment.Prompt, q, instr)
+				}
+			}
+			if refMode == "first_frame" && tailReference && index > 0 {
+				shots[index].ChainFromPrev = true
+			}
+			chained := tailReference && index > 0 && shots[index].ChainFromPrev
+			tailIndex := len(images) + 1
+			if refMode == "first_frame" {
+				tailIndex = 0
+			}
+			prompt := compactViralPromptToModelBudget(script, batchInputs, segment, params, bindings, styleBinding, chained, tailIndex, profile, provider.InterfaceType)
+			segLock := viralSegmentIdentityBindings(batchInputs, analysis.Viral.Materials, images, prompt)
+			if segLock != "" {
+				prompt += segLock
+			}
+			prompt = scrubSegmentRawJSON(prompt)
+			if droppedVoiceCount > 0 {
+				prompt = viralStripAudioMentionsOver(prompt, len(selectedVoices))
+			}
+			if refMode == "first_frame" {
+				prompt = viralExpandImageMentions(prompt, originalImages, analysis.Viral, true, chained)
+			} else if refMode == "text_only" {
+				prompt = viralExpandImageMentions(prompt, originalImages, analysis.Viral, false, false)
+			} else {
+				if err := validateViralImageMentions([]string{prompt}, len(images)); err != nil {
+					return nil, err
+				}
+			}
+			shots[index].Prompt = prompt
+			segment.Prompt = prompt
 		}
-		if !viralPromptFits(prompt, tailReference && index > 0, len(images)+1, params, profile, provider.InterfaceType) {
-			return nil, BadAuthRequest(fmt.Sprintf("片段 %d 加上表演、衔接与画面约束后超过模型提示词上限，请精简提示词或切换模型", index+1))
-		}
-		if utf8.RuneCountInString(prompt) > viralSegmentPromptRunes {
-			return nil, BadAuthRequest(fmt.Sprintf("片段 %d 加上参考图绑定后提示词过长，请精简", index+1))
-		}
-		shots = append(shots, VideoReplicationShot{ID: id, Index: index, DurationSec: segment.Seconds, Title: fmt.Sprintf("片段 %d", index+1), Prompt: prompt})
-		planSegments = append(planSegments, VideoReplicationPlanSegment{ShotID: id, Seconds: segment.Seconds})
+		hybridSegs[index] = segment
+		planSegments = append(planSegments, VideoReplicationPlanSegment{ShotID: shots[index].ID, Seconds: shots[index].DurationSec})
+		total += shots[index].DurationSec
+		longest = max(longest, shots[index].DurationSec)
 		start = end
+	}
+	input.Segments = hybridSegs
+	if blockingIssues := validateViralPreGeneration(script, batchInputs, input.Segments, shots, images, draftParams.SubjectHint); len(blockingIssues) > 0 {
+		return nil, BadAuthRequest("生成前检查未通过：" + strings.Join(blockingIssues, "；"))
+	}
+	anyChained := slices.ContainsFunc(shots, func(sh VideoReplicationShot) bool { return sh.ChainFromPrev })
+	if !anyChained || refMode == "text_only" {
+		tailReference = false
+		tailRefs = 0
 	}
 	strategy, continuity := VideoReplicationStrategySegmented, viralContinuityIndependent
 	if tailReference {
 		continuity = viralContinuityTail
 	}
-	if len(shots) == 1 {
+	if len(shots) == 1 && shots[0].ProductionMode != ProductionModeRealClipBgReplace {
 		strategy, continuity = VideoReplicationStrategyNative, viralContinuityIndependent
 		planSegments = []VideoReplicationPlanSegment{{ShotID: videoReplicationNativeShotID, Seconds: total}}
 	}
-	// 按每段最终提交给模型的完整提示词（含衔接说明、反提示词）校验模型上限，避免中途某段才被拒、前面几段白生成。
+	// Ensure final prompts with tail-frame instructions fit model ceilings while preserving per-segment identity locks.
 	if profile != nil && profile.References.PromptMaxChars > 0 {
-		for index, shot := range shots {
-			final := viralFinalPrompt(shot.Prompt, continuity == viralContinuityTail && index > 0, len(images)+1, params)
-			if count := utf8.RuneCountInString(final); count > profile.References.PromptMaxChars {
-				return nil, BadAuthRequest(fmt.Sprintf("片段 %d 的提示词加上画面衔接说明共 %d 字，超过所选模型上限 %d 字，请精简", index+1, count, profile.References.PromptMaxChars))
+		for index := range shots {
+			if shots[index].ProductionMode == ProductionModeRealClipBgReplace {
+				continue
 			}
-			if provider.InterfaceType == "nezhagate-seedance-25-30s" && len(final) > 5000 {
-				return nil, BadAuthRequest(fmt.Sprintf("片段 %d 的提示词超过 Seedance 2.5 30s 的 5000 字节上限（约 1600 个汉字），请精简", index+1))
+			chained := continuity == viralContinuityTail && index > 0 && shots[index].ChainFromPrev
+			tailIdx := len(images) + 1
+			if refMode == "first_frame" {
+				tailIdx = 0
+			}
+			final := viralFinalPrompt(shots[index].Prompt, chained, tailIdx, params)
+			if utf8.RuneCountInString(final) > profile.References.PromptMaxChars || (provider.InterfaceType == "nezhagate-seedance-25-30s" && len(final) > 5000) {
+				emptyFinal := viralFinalPrompt("", chained, tailIdx, params)
+				body, tailLock := shots[index].Prompt, ""
+				if idx := strings.LastIndex(body, "\n【本段角色一致性锁】\n"); idx >= 0 {
+					tailLock = body[idx:]
+					body = body[:idx]
+				}
+				maxRunes := max(80, profile.References.PromptMaxChars-utf8.RuneCountInString(emptyFinal)-utf8.RuneCountInString(tailLock)-8)
+				body = videoReplicationClipRunes(body, maxRunes)
+				if provider.InterfaceType == "nezhagate-seedance-25-30s" {
+					maxBytes := max(240, 5000-len(emptyFinal)-len(tailLock)-16)
+					for len(body) > maxBytes && utf8.RuneCountInString(body) > 40 {
+						r := []rune(body)
+						body = string(r[:len(r)-20])
+					}
+				}
+				shots[index].Prompt = body + tailLock
 			}
 		}
 	}
@@ -519,17 +811,70 @@ func (s *Service) generateViralVideo(userID, projectID string, input ViralGenera
 	if err != nil {
 		return nil, err
 	}
+	if audioMode == videoReplicationAudioTTS && setting.ttsReady() && len(ttsVoiceCast.Roles) > 0 {
+		role := ttsVoiceCast.Roles[0]
+		for _, shot := range shots {
+			if strings.TrimSpace(shot.Voiceover) == "" {
+				continue
+			}
+			if price, ok, _ := s.quoteVideoReplicationTTSCredits(userID, setting, role.VoiceKey, role.Instructions, shot.Voiceover); ok {
+				estimatedCredits += price
+			}
+		}
+	}
+	usesFFmpegCompose := strategy == VideoReplicationStrategySegmented || postPackCompose || smoothFPSCompose || trimCompose || audioMode == videoReplicationAudioTTS || (len(shots) == 1 && shots[0].ProductionMode == ProductionModeRealClipBgReplace)
+	stitchReasons := []string{}
+	if strategy == VideoReplicationStrategySegmented {
+		stitchReasons = append(stitchReasons, fmt.Sprintf("%d 段自动拼接", len(shots)))
+	}
+	if smoothFPSCompose {
+		stitchReasons = append(stitchReasons, "60fps 丝滑补帧高画质")
+	}
+	if trimCompose {
+		stitchReasons = append(stitchReasons, fmt.Sprintf("生成 %ds 裁剪至 %ds", total, target))
+	}
+	if audioMode == videoReplicationAudioTTS {
+		stitchReasons = append(stitchReasons, "后期 TTS 配音合成")
+	}
+	if textCompose {
+		stitchReasons = append(stitchReasons, "字幕花字烧录")
+	}
+	if paramBGMResourceID != "" {
+		stitchReasons = append(stitchReasons, "自定义抖音 BGM 混音")
+	} else if resolvedBGM != "" {
+		stitchReasons = append(stitchReasons, "抖音节奏 BGM 混音")
+	}
+	if effectiveDisclaimer {
+		stitchReasons = append(stitchReasons, "AI 合规声明条")
+	}
+	stitchReason := strings.Join(stitchReasons, " + ")
 	if preparation != nil {
+		preparation.Adjustments = append(preparation.Adjustments, adjustments...)
 		preparation.ReferenceMapping = map[string]string{}
 		for oldIndex, image := range originalImages {
 			preparation.ReferenceMapping[image.ResourceID] = imageMapping[oldIndex+1]
 		}
 		preparation.ReferenceLayout = layout
-		preparation.ReferenceCounts = map[string]int{"images": len(images), "audios": len(selectedVoices), "videos": len(referenceVideos), "tail": tailRefs}
+		sentImages := len(images)
+		if refMode == "first_frame" {
+			sentImages = min(1, len(images))
+		} else if refMode == "text_only" {
+			sentImages = 0
+		}
+		preparation.ReferenceCounts = map[string]int{"images": sentImages, "audios": len(selectedVoices), "videos": len(referenceVideos), "tail": tailRefs}
 		preparation.Ratio, preparation.Resolution, preparation.GenerateAudio = params.Ratio, params.Resolution, params.GenerateAudio
 		preparation.MaxReferenceImages, preparation.MaxReferenceAudios = params.MaxReferenceImages, params.MaxReferenceAudios
 		preparation.Segments, preparation.ActualDuration, preparation.EstimatedCredits = input.Segments, target, estimatedCredits
 		preparation.AutoFit, preparation.TailFrameContinuation = input.AutoFit, tailReference
+		preparation.ExecutionMode = map[string]string{"first_frame": "image_to_video", "text_only": "text_to_video"}[refMode]
+		if preparation.ExecutionMode == "" {
+			preparation.ExecutionMode = "reference_to_video"
+		}
+		preparation.AudioDelivery = audioMode
+		preparation.UsesFFmpegCompose = usesFFmpegCompose
+		preparation.StitchReason = stitchReason
+		preparation.DroppedVoiceCount = droppedVoiceCount
+		preparation.DroppedVideoCount = droppedVideoCount
 		if target != analysis.Viral.Batches[b].Seconds {
 			preparation.Adjustments = append(preparation.Adjustments, fmt.Sprintf("按完整台词调整为 %d 秒", target))
 		}
@@ -543,25 +888,34 @@ func (s *Service) generateViralVideo(userID, projectID string, input ViralGenera
 		return nil, err
 	}
 	images = viralReferencePlanImages(materialized, originalImages)
-	audioMode := videoReplicationAudioMute
-	if params.GenerateAudio {
-		audioMode = videoReplicationAudioNative
-	}
 	title := strings.TrimSpace(input.Title)
 	if title == "" {
 		title = "爆款策划 · " + firstNonEmpty(script.Title, "视频")
 	}
 	paramsJSON, _ := json.Marshal(params)
-	storyboardJSON, _ := json.Marshal(VideoReplicationStoryboard{Notes: script.Hook, Shots: shots, Subtitles: params.Subtitles, ViralCaptions: buildViralCaptionPlan(script, batchInputs)})
+	captionPlan := buildViralCaptionPlan(script, batchInputs)
+	if effectiveDisclaimer {
+		if captionPlan == nil {
+			captionPlan = &ViralCaptionPlan{Style: "clean", Font: "sans", Cues: []ViralCaptionCue{}, AIDisclaimer: true}
+		} else {
+			captionPlan.AIDisclaimer = true
+		}
+	}
+	storyboardJSON, _ := json.Marshal(VideoReplicationStoryboard{Notes: script.Hook, Shots: shots, Subtitles: params.Subtitles, ViralCaptions: captionPlan})
+	voiceCastJSON := ""
+	if audioMode == videoReplicationAudioTTS && len(ttsVoiceCast.Roles) > 0 {
+		rawCast, _ := json.Marshal(ttsVoiceCast)
+		voiceCastJSON = string(rawCast)
+	}
 	now := time.Now()
 	// Asset registration syncs the project; block automatic submission until all assets are ready.
 	project := &model.VideoReplicationProject{
 		ID: generatedID, UserID: userID, Title: clipText(title, 60), Status: model.VideoReplicationStatusGenerating, Stage: "正在提交生成任务", Progress: 0,
-		ParametersJSON: string(paramsJSON), StoryboardJSON: string(storyboardJSON), StoryboardRevision: 1, Paused: true,
+		ParametersJSON: string(paramsJSON), StoryboardJSON: string(storyboardJSON), StoryboardRevision: 1, VoiceCastJSON: voiceCastJSON, Paused: true,
 	}
 	plan := VideoReplicationPlan{
 		Strategy: strategy, Model: params.Model, ModelLabel: params.ModelLabel, TargetSeconds: target, TaskCount: len(shots), SegmentMaxSeconds: longest,
-		Segments: planSegments, Continuity: continuity, AudioMode: audioMode, UsesFFmpegCompose: strategy == VideoReplicationStrategySegmented || textCompose || trimCompose,
+		Segments: planSegments, Continuity: continuity, AudioMode: audioMode, UsesFFmpegCompose: usesFFmpegCompose,
 		EstimatedCredits: estimatedCredits, StoryboardRevision: 1, ConfirmedAt: now, Notes: []string{"爆款策划脚本：" + script.Title},
 	}
 	plan.Digest = videoReplicationDigest(project)
@@ -618,8 +972,19 @@ func (s *Service) generateViralVideo(userID, projectID string, input ViralGenera
 		if err != nil {
 			return nil, err
 		}
-	} else if err := s.repo.UpdateVideoReplicationProject(userID, project.ID, map[string]any{"paused": false, "status": model.VideoReplicationStatusGenerating}); err != nil {
-		return nil, err
+	} else {
+		if plan.AudioMode == videoReplicationAudioTTS {
+			if _, voiceFailure, voiceErr := s.submitVideoReplicationVoiceRuns(created, &plan, key); voiceErr != nil || voiceFailure != "" {
+				reason := voiceFailure
+				if voiceErr != nil {
+					reason = voiceErr.Error()
+				}
+				_ = s.repo.UpdateVideoReplicationProject(userID, project.ID, map[string]any{"error": clipText("配音提交失败："+reason, 600)})
+			}
+		}
+		if err := s.repo.UpdateVideoReplicationProject(userID, project.ID, map[string]any{"paused": false, "status": model.VideoReplicationStatusGenerating}); err != nil {
+			return nil, err
+		}
 	}
 	return s.VideoReplicationProject(userID, project.ID)
 }
@@ -627,9 +992,18 @@ func (s *Service) generateViralVideo(userID, projectID string, input ViralGenera
 // viralRealismInstructions 是爆款策划每段都带的真人表演要求：脚本只写了画面和台词时，模型常把出镜人物做成
 // 面无表情、动作僵硬、一字一顿念台词的样子。仅展示（无口播）时只要求表情动作，不提说话。
 func viralRealismInstructions(inputs *ViralScriptInputs, generateAudio bool) string {
+	return viralRealismInstructionsWithStylized(inputs, generateAudio, inputs != nil && viralStyledMedium(inputs.CreativeBrief))
+}
+
+func viralRealismInstructionsForParams(inputs *ViralScriptInputs, params VideoReplicationParameters) string {
+	stylized := (inputs != nil && viralStyledMedium(inputs.CreativeBrief)) || studioUsesStylizedChoice(params)
+	return viralRealismInstructionsWithStylized(inputs, params.GenerateAudio, stylized)
+}
+
+func viralRealismInstructionsWithStylized(inputs *ViralScriptInputs, generateAudio, stylized bool) string {
 	rule := "\n\n## 真人表演\n只演已有角色和本段事件；按触发、反应、动作、完成态自然表演，皮肤保留真实纹理，服装、光线和道具状态连续。情绪随情境变化，不统一微笑或兴奋，动作不僵硬；不新增人物、文字、字幕和贴纸，后期统一加字。"
-	if inputs != nil && viralStyledMedium(inputs.CreativeBrief) {
-		rule = "\n\n## 角色表演\n只对已有角色执行：事件触发、角色反应、目的性动作和完成态必须可读；遵守已确认媒介的造型、材质和运动规律。二维保持线条与色块，三维保持选定渲染，定格保持实体材质与节拍；混合媒介按各角色和场景设定执行。不得改成统一真人皮肤或写实摄影。情绪有起伏，不统一微笑；后期统一加字。"
+	if stylized {
+		rule = "\n\n## 角色表演\n只对已有角色执行：事件触发、角色反应、目的性动作和完成态必须可读；遵守已确认媒介的造型、材质和运动规律。二维保持线条与色块，三维保持选定渲染，定格保持实体材质与节拍；混合媒介按各角色和场景设定执行。不得改成统一真人皮肤或写实摄影；但@图片1真实商品本体仍严格保持原材质、原色与包装标识。情绪有起伏，不统一微笑；后期统一加字。"
 	}
 	if (inputs != nil && inputs.DisplayOnly) || !generateAudio {
 		return rule
@@ -760,10 +1134,11 @@ func (s *Service) submitViralRuns(project *model.VideoReplicationProject, plan *
 	}
 	targets := []viralTarget{}
 	if plan.Strategy == VideoReplicationStrategyNative {
-		targets = append(targets, viralTarget{shotID: videoReplicationNativeShotID, prompt: material.storyboard.Shots[0].Prompt, seconds: material.storyboard.Shots[0].DurationSec, index: -1})
+		shot0 := material.storyboard.Shots[0]
+		targets = append(targets, viralTarget{shotID: videoReplicationNativeShotID, prompt: shot0.Prompt, seconds: shot0.DurationSec, index: -1, allowRefVideo: shot0.AllowRefVideo, storyboardShot: shot0})
 	} else {
 		for index, shot := range material.storyboard.Shots {
-			targets = append(targets, viralTarget{shotID: shot.ID, prompt: shot.Prompt, seconds: shot.DurationSec, index: index})
+			targets = append(targets, viralTarget{shotID: shot.ID, prompt: shot.Prompt, seconds: shot.DurationSec, index: index, allowRefVideo: shot.AllowRefVideo, chainFromPrev: shot.ChainFromPrev, storyboardShot: shot})
 		}
 	}
 	submitted := 0
@@ -794,8 +1169,12 @@ type viralTarget struct {
 	shotID, prompt string
 	seconds, index int
 	retryPrompt    string
-	// tail 是本段要衔接的上一段版本（尾帧衔接时）。
-	tail *model.VideoReplicationShotRun
+	// tail 是本段要衔接的上一段版本（仅同场景且 chainFromPrev=true 时使用）。
+	tail           *model.VideoReplicationShotRun
+	allowRefVideo  bool
+	chainFromPrev  bool
+	storyboardShot VideoReplicationShot
+	overrideParams *VideoReplicationParameters
 }
 
 func viralVideoTask(params VideoReplicationParameters, prompt string, seconds int, refs []workbench.TaskReference) WorkbenchTaskInput {
@@ -821,17 +1200,28 @@ func (s *Service) preflightViralVideo(userID string, params VideoReplicationPara
 	if err := validateVideoReferenceImageDimensions(images, expectedFamily, params.Model); err != nil {
 		return err
 	}
-	refs := viralTaskReferences(images, voices, videos)
-	checked := map[[2]int]bool{}
+	checked := map[[3]int]bool{}
 	for i, shot := range shots {
-		key := [2]int{shot.DurationSec, 0}
-		if i > 0 && params.LogicalModelID != "" && viralTailFrameFits(len(shots), len(images), params.MaxReferenceImages, len(voices)+len(videos), params.MaxReferenceTotal) {
+		if shot.ProductionMode == ProductionModeRealClipBgReplace {
+			continue
+		}
+		var shotVideos []model.VideoReplicationAsset
+		if shot.AllowRefVideo {
+			shotVideos = videos
+		}
+		useVideo := 0
+		if len(shotVideos) > 0 {
+			useVideo = 1
+		}
+		key := [3]int{shot.DurationSec, 0, useVideo}
+		if (params.ReferenceMode == "" || params.ReferenceMode == "reference") && i > 0 && shot.ChainFromPrev && params.LogicalModelID != "" && viralTailFrameFits(len(shots), len(images), params.MaxReferenceImages, len(voices)+len(shotVideos), params.MaxReferenceTotal) {
 			key[1] = 1
 		}
 		if checked[key] {
 			continue
 		}
 		checked[key] = true
+		refs := viralTaskReferencesForMode(params.ReferenceMode, images, voices, shotVideos)
 		request := viralVideoTask(params, shot.Prompt, shot.DurationSec, refs)
 		resolved, err := s.workbenchDomain().ResolveTask(userID, request)
 		if err != nil {
@@ -937,18 +1327,81 @@ func viralPruneSegmentReferences(prompt string, references []map[string]string) 
 	return remapped, kept
 }
 
+var viralDialogueQuotePattern = regexp.MustCompile(`“[^”]*”|「[^」]*」|『[^』]*』`)
+
+var viralSafetySoftenRules = []struct {
+	from, to string
+}{
+	{"甩巴掌", "抬手借位冲突与震惊反应反打"},
+	{"扇耳光", "抬手借位冲突与震惊反应反打"},
+	{"打耳光", "抬手借位冲突与震惊反应反打"},
+	{"血淋淋", "戏剧化冲突情绪特写（无血腥画面）"},
+	{"鲜血直流", "戏剧化冲突情绪特写（无血腥画面）"},
+	{"流血", "情绪紧绷反应特写（无血腥画面）"},
+	{"激光穿透人体", "悬浮青色全息原理示意图（与人体和实物分层，无真实照射画面）"},
+	{"解剖人体", "悬浮青色全息原理示意图（与人体和实物分层，无切开画面）"},
+	{"切开皮肤", "悬浮青色全息表层示意（无切开画面）"},
+	{"性感挑逗", "克制得体的戏剧张力眼神互动"},
+	{"衣衫不整", "整洁得体的日常穿搭"},
+}
+
+// softenViralPromptForModeration deterministically softens high-risk visual
+// trigger phrases into safe broadcast-grade cinematic framing without altering
+// @图片N references or quoted dialogue lines.
+func softenViralPromptForModeration(prompt string) string {
+	if prompt == "" {
+		return prompt
+	}
+	var quotes []string
+	masked := viralDialogueQuotePattern.ReplaceAllStringFunc(prompt, func(q string) string {
+		placeholder := fmt.Sprintf("\x00QUOTE_%d\x00", len(quotes))
+		quotes = append(quotes, q)
+		return placeholder
+	})
+	changed := false
+	for _, rule := range viralSafetySoftenRules {
+		if strings.Contains(masked, rule.from) {
+			masked = strings.ReplaceAll(masked, rule.from, rule.to)
+			changed = true
+		}
+	}
+	for i, q := range quotes {
+		masked = strings.Replace(masked, fmt.Sprintf("\x00QUOTE_%d\x00", i), q, 1)
+	}
+	if (changed || strings.Contains(masked, "全息") || strings.Contains(masked, "冲突")) && !strings.Contains(masked, "【影视合规安全镜头】") {
+		masked += "\n【影视合规安全镜头】动作冲突与科普示意采用借位、反应反打及独立悬浮全息图层表现，服装得体，无血腥暴力或低俗画面。"
+	}
+	return masked
+}
+
 // submitViralTarget 提交一段；返回是否新建了任务，以及给用户看的失败说明。
 func (s *Service) submitViralTarget(project *model.VideoReplicationProject, plan *VideoReplicationPlan, material *viralMaterial, t viralTarget, key, traceID string) (bool, string, error) {
 	userID, projectID, params := project.UserID, project.ID, material.params
+	if t.overrideParams != nil {
+		params = *t.overrideParams
+	}
 	label := "视频"
 	if t.index >= 0 {
 		label = fmt.Sprintf("片段 %d", t.index+1)
 	}
+	// Hybrid production routing: real operation clips run our background-replacement
+	// pipeline (Bria /v2/video/edit/replace_background -> local SAM 2.1 + FFmpeg harmonizer)
+	// with strict no-raw-background verification and clean AI fallback if both fail.
+	if t.storyboardShot.ProductionMode == ProductionModeRealClipBgReplace && t.storyboardShot.RefVideoResourceID != "" {
+		return s.submitRealClipBgReplaceTarget(project, plan, material, t, key, traceID)
+	}
 	prompt, references := viralPruneSegmentReferences(t.prompt, material.references)
+	// Strip any unused full-video reference from ai_original segments or segments
+	// where the planner did not authorize motion-video reference (prevents raw
+	// shooting background leakage across scenes!).
+	useRefVideos := t.allowRefVideo && len(material.videos) > 0 && params.ReferenceMode != "first_frame" && params.ReferenceMode != "text_only"
+	if !useRefVideos {
+		prompt = viralVideoMention.ReplaceAllString(prompt, "")
+	}
 	tailFrame, tailRun := "", ""
 	prepareFailure := ""
 	explicitFirstFrame := false
-	if t.tail != nil {
+	if t.tail != nil && t.chainFromPrev && params.ReferenceMode != "text_only" {
 		tailRun = t.tail.ID
 		tail, err := s.extractDramaTailFrame(userID, t.tail.OutputResourceID, 0)
 		if err != nil {
@@ -956,34 +1409,70 @@ func (s *Service) submitViralTarget(project *model.VideoReplicationProject, plan
 		} else {
 			tailFrame = tail
 			role := "reference"
-			// MiniMax's direct protocol supports a first frame alongside subject images.
-			// Don't assume the same contract on a logical model whose channel can change.
-			if params.LogicalModelID == "" && len(material.videos) == 0 && len(material.voices) == 0 {
-				if channel, err := s.repo.ChannelModelByKey(params.ChannelID, params.Model); err == nil && channel.Protocol == model.ChannelInterfaceMiniMaxVideo && viralCatalogModelFamily(*channel) == VideoReplicationKnowledgeMiniMax {
-					role, explicitFirstFrame = "first_frame", true
+			if params.ReferenceMode == "first_frame" {
+				role, explicitFirstFrame = "first_frame", true
+				references = []map[string]string{{"resourceId": tail, "role": role, "category": "tail_frame"}}
+			} else {
+				// MiniMax's direct protocol supports a first frame alongside subject images.
+				// Don't assume the same contract on a logical model whose channel can change.
+				if params.LogicalModelID == "" && !useRefVideos && len(material.voices) == 0 {
+					if channel, err := s.repo.ChannelModelByKey(params.ChannelID, params.Model); err == nil && channel.Protocol == model.ChannelInterfaceMiniMaxVideo && viralCatalogModelFamily(*channel) == VideoReplicationKnowledgeMiniMax {
+						role, explicitFirstFrame = "first_frame", true
+					}
 				}
+				references = append(append([]map[string]string{}, references...), map[string]string{"resourceId": tail, "role": role, "category": "tail_frame"})
 			}
-			references = append(append([]map[string]string{}, references...), map[string]string{"resourceId": tail, "role": role, "category": "tail_frame"})
+		}
+	}
+	switch params.ReferenceMode {
+	case "first_frame":
+		if tailFrame == "" {
+			if len(references) > 0 {
+				first := references[0]
+				first["role"] = "first_frame"
+				references = []map[string]string{first}
+			} else {
+				references = nil
+			}
+		}
+		if viralImageSheetMention.MatchString(prompt) {
+			assets := make([]model.VideoReplicationAsset, 0, len(material.references))
+			for _, ref := range material.references {
+				assets = append(assets, model.VideoReplicationAsset{ResourceID: ref["resourceId"]})
+			}
+			prompt = viralExpandImageMentions(prompt, assets, nil, true, tailFrame != "")
+		}
+	case "text_only":
+		references = nil
+		if viralImageSheetMention.MatchString(prompt) {
+			assets := make([]model.VideoReplicationAsset, 0, len(material.references))
+			for _, ref := range material.references {
+				assets = append(assets, model.VideoReplicationAsset{ResourceID: ref["resourceId"]})
+			}
+			prompt = viralExpandImageMentions(prompt, assets, nil, false, false)
 		}
 	}
 	tailIndex := len(references)
 	if explicitFirstFrame {
 		tailIndex = 0
 	}
+	prompt = softenViralPromptForModeration(prompt)
 	prompt = viralFinalPrompt(prompt, tailFrame != "", tailIndex, params)
 	taskReferences := []workbench.TaskReference{}
 	for _, reference := range references {
 		taskReferences = append(taskReferences, workbench.TaskReference{ResourceID: reference["resourceId"], Kind: "image", Role: reference["role"]})
 	}
-	for _, voice := range material.voices {
-		taskReferences = append(taskReferences, workbench.TaskReference{ResourceID: voice, Kind: "audio", Role: "reference"})
-	}
-	for _, video := range material.videos {
-		taskReferences = append(taskReferences, workbench.TaskReference{ResourceID: video, Kind: "video", Role: "reference"})
+	if params.GenerateAudio {
+		for _, voice := range material.voices {
+			taskReferences = append(taskReferences, workbench.TaskReference{ResourceID: voice, Kind: "audio", Role: "reference"})
+		}
 	}
 	traceReferences := append([]map[string]string{}, references...)
-	for _, video := range material.videos {
-		traceReferences = append(traceReferences, map[string]string{"resourceId": video, "role": "reference", "category": model.VideoReplicationAssetReferenceVideo, "kind": "video"})
+	if useRefVideos {
+		for _, video := range material.videos {
+			taskReferences = append(taskReferences, workbench.TaskReference{ResourceID: video, Kind: "video", Role: "reference"})
+			traceReferences = append(traceReferences, map[string]string{"resourceId": video, "role": "reference", "category": model.VideoReplicationAssetReferenceVideo, "kind": "video"})
+		}
 	}
 	runParams, _ := json.Marshal(videoReplicationRunParameters{Seconds: t.seconds, Ratio: params.Ratio, Resolution: params.Resolution, Model: params.Model, ModelLabel: params.ModelLabel, VideoType: "viral", References: traceReferences, Mentions: []VideoReplicationMention{}, Strategy: plan.Strategy, TailFrame: tailFrame, TailRun: tailRun, RetryPrompt: t.retryPrompt})
 	run := &model.VideoReplicationShotRun{ID: newID(), ProjectID: projectID, UserID: userID, ShotID: t.shotID, IdempotencyKey: key + ":" + t.shotID, Status: model.VideoReplicationRunSubmitting, Prompt: prompt, ParametersJSON: string(runParams)}

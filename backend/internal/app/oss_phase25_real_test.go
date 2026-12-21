@@ -33,7 +33,7 @@ func TestOSS25RealGeneratedMediaPersistence(t *testing.T) {
 	defer func() { credential.ID, credential.Secret = "", "" }()
 	runHash := sha256.Sum256([]byte(time.Now().UTC().Format(time.RFC3339Nano)))
 	prefix := "meiyeai-private/v1/oss2-smoke/oss25-generated-" + hex.EncodeToString(runHash[:])[:16]
-	setting := storage.Settings{Enabled: true, Provider: "aliyun", Region: "cn-hangzhou", Endpoint: "https://oss-cn-hangzhou.aliyuncs.com", Bucket: "example-private-media-1283667052182861", PathPrefix: prefix, AccessKeyID: credential.ID, AccessKeySecret: credential.Secret, Delivery: storage.DeliverySettings{PrivateMediaProxy: true}}
+	setting := storage.Settings{Enabled: true, Provider: "aliyun", Region: "cn-hangzhou", Endpoint: "https://oss-cn-hangzhou.aliyuncs.com", Bucket: "meiyeai-private-media-1283667052182861", PathPrefix: prefix, AccessKeyID: credential.ID, AccessKeySecret: credential.Secret, Delivery: storage.DeliverySettings{PrivateMediaProxy: true}}
 	svc := newResourceTestService(t)
 	t.Cleanup(func() {
 		resources, err := svc.repo.Resources("oss25-generated-user", 100)

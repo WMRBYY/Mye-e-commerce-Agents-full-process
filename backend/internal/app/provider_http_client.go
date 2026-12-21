@@ -16,7 +16,6 @@ import (
 	"net/http"
 	"net/textproto"
 	"net/url"
-	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -24,20 +23,6 @@ import (
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/platform"
 )
-
-// Legacy OpenAI-compatible adapters apply only to hosts selected by the deployment.
-func providerUsesConfiguredHost(baseURL, env string) bool {
-	endpoint, err := url.Parse(strings.TrimSpace(baseURL))
-	if err != nil || endpoint.Hostname() == "" {
-		return false
-	}
-	for _, hostname := range strings.Split(os.Getenv(env), ",") {
-		if strings.EqualFold(endpoint.Hostname(), strings.TrimSpace(hostname)) {
-			return true
-		}
-	}
-	return false
-}
 
 func postGeminiJSON(ctx context.Context, config providerConfig, path string, body interface{}, target interface{}) error {
 	data, err := json.Marshal(body)

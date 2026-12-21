@@ -923,10 +923,19 @@ html.dark .sml-target em {
     width: 150px;
     height: 190px;
 }
-.sml-upload:hover {
+.sml-upload:hover,
+.sml-upload[data-dragging="true"] {
     border-color: var(--ms-accent);
     background: var(--ms-accent-soft);
     transform: translateY(-2px);
+}
+.sml-upload[data-dragging="true"] {
+    border-style: solid;
+}
+.sml[data-dragging="true"] {
+    box-shadow:
+        0 0 0 2px var(--ms-accent),
+        var(--ms-shadow);
 }
 .sml-upload strong {
     font-size: 13px;

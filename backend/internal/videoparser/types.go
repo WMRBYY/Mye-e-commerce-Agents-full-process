@@ -8,8 +8,12 @@ package videoparser
 import (
 	"errors"
 	"fmt"
+	"math"
 	"net/url"
+	"regexp"
+	"strconv"
 	"strings"
+	"time"
 )
 
 // 平台标识；新增平台时在这里加常量，并实现一个 PlatformAdapter 注册到 defaultAdapters。
@@ -111,16 +115,28 @@ type MediaAsset struct {
 	Headers     map[string]string `json:"-"`
 }
 
-// Metadata 是 getMetadata() 的返回：作品标题、作者、时长、封面与规范化来源地址。
+// WorkStats 是作品公开统计指标；未提供或平台隐藏的指标保持 nil（绝不伪造为 0）。
+type WorkStats struct {
+	Views     *int64 `json:"views,omitempty"`
+	Likes     *int64 `json:"likes,omitempty"`
+	Comments  *int64 `json:"comments,omitempty"`
+	Favorites *int64 `json:"favorites,omitempty"`
+	Shares    *int64 `json:"shares,omitempty"`
+}
+
+// Metadata 是 getMetadata() 的返回：作品标题、作者、时长、封面、商品锚点、公开统计指标与规范化来源地址。
 type Metadata struct {
-	Platform      string `json:"platform"`
-	PlatformLabel string `json:"platformLabel"`
-	ID            string `json:"id"`
-	Title         string `json:"title"`
-	Author        string `json:"author,omitempty"`
-	DurationMs    int64  `json:"durationMs,omitempty"`
-	CoverURL      string `json:"-"`
-	SourceURL     string `json:"sourceUrl"`
+	Platform      string     `json:"platform"`
+	PlatformLabel string     `json:"platformLabel"`
+	ID            string     `json:"id"`
+	Title         string     `json:"title"`
+	Author        string     `json:"author,omitempty"`
+	ProductName   string     `json:"productName,omitempty"`
+	PublishedAt   *time.Time `json:"publishedAt,omitempty"`
+	DurationMs    int64      `json:"durationMs,omitempty"`
+	CoverURL      string     `json:"-"`
+	SourceURL     string     `json:"sourceUrl"`
+	Stats         *WorkStats `json:"stats,omitempty"`
 }
 
 // Result 是统一的解析结果。Media 里的地址会过期，只能用于随后的一次下载。
@@ -236,4 +252,45 @@ func clip(value string, limit int) string {
 		return value
 	}
 	return string(runes[:limit])
+}
+
+var compactCountPattern = regexp.MustCompile(`^([\d.]+)\s*(万|萬|亿|k|K|m|M|w|W)?$`)
+
+// parseCompactCount 解析整数或带中文/英文单位的计数文本（如 "1.2万"、"3,456"、"2.3k"）；无效或空文本返回 nil。
+func parseCompactCount(raw string) *int64 {
+	s := strings.TrimSpace(strings.ReplaceAll(raw, ",", ""))
+	if s == "" || s == "-" || s == "--" {
+		return nil
+	}
+	s = strings.TrimSuffix(s, "+")
+	m := compactCountPattern.FindStringSubmatch(s)
+	if len(m) < 2 {
+		return nil
+	}
+	val, err := strconv.ParseFloat(m[1], 64)
+	if err != nil || math.IsNaN(val) || math.IsInf(val, 0) || val < 0 {
+		return nil
+	}
+	mult := 1.0
+	if len(m) >= 3 {
+		switch strings.ToLower(m[2]) {
+		case "万", "萬", "w":
+			mult = 1e4
+		case "亿":
+			mult = 1e8
+		case "k":
+			mult = 1e3
+		case "m":
+			mult = 1e6
+		}
+	}
+	n := int64(math.Round(val * mult))
+	if n < 0 {
+		return nil
+	}
+	return &n
+}
+
+func (s *WorkStats) empty() bool {
+	return s == nil || (s.Views == nil && s.Likes == nil && s.Comments == nil && s.Favorites == nil && s.Shares == nil)
 }

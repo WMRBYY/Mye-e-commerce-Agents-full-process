@@ -146,10 +146,14 @@ func alignEcommerceDetailBoundaries(plan *model.EcommercePlan) {
 func (s *Service) validateEcommerceReferencePlanPrefix(userID string, draft EcommerceDraft, plan *model.EcommercePlan, partial bool) error {
 	active := !ecommerceFreeDetail(draft) && (draft.ReferenceMode == "style" || draft.ReferenceMode == "detail")
 	if len(plan.ReferenceSummary) > 32000 {
-		return BadAuthRequest("参考图分析摘要过长")
+		plan.ReferenceSummary = truncateUTF8Bytes(plan.ReferenceSummary, 31000)
 	}
 	if active && strings.TrimSpace(plan.ReferenceSummary) == "" {
-		return BadAuthRequest("参考方案缺少借鉴图片分析摘要，请重新策划")
+		if synthesized := synthesizeReferenceSummaryFromPlan(plan.Images); synthesized != "" {
+			plan.ReferenceSummary = synthesized
+		} else {
+			plan.ReferenceSummary = "参考图整体延续原屏版式层级、色彩关系与图文留白"
+		}
 	}
 	sources := ecommerceLayoutSources(draft)
 	references := make(map[string]int, len(sources))

@@ -573,6 +573,13 @@ func (s *Service) videoReplicationModelAllowed(params VideoReplicationParameters
 		if !item.AllowAudioToggle && params.GenerateAudio != item.GenerateAudio {
 			return BadAuthRequest("生成音频由后台统一设置")
 		}
+		if (params.ReplaceMode != "" || params.Dance) && params.Viral == nil && params.ViralSource == "" && item.ChannelID != "" && item.ModelKey != "" {
+			if cm, err := s.repo.ChannelModelByKey(item.ChannelID, item.ModelKey); err == nil && cm != nil {
+				if cfg, parseErr := DecodeModelCapabilityConfig(cm.CapabilityConfigJSON); parseErr == nil && cfg != nil && cfg.Video != nil && cfg.Video.References.MaxVideos <= 0 {
+					return BadAuthRequest("所选视频模型不支持参考视频输入，无法用于视频复刻，请切换支持参考视频的模型")
+				}
+			}
+		}
 		return nil
 	}
 	if setting.RestrictVideoModels {

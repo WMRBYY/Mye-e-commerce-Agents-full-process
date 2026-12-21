@@ -25,7 +25,8 @@ func isNezhaGateImage(input canvasGenerationInput) bool {
 	default:
 		return false
 	}
-	return providerUsesConfiguredHost(input.Config.BaseURL, "CANVAS_NEZHAGATE_HOSTS")
+	endpoint, err := url.Parse(strings.TrimSpace(input.Config.BaseURL))
+	return err == nil && strings.EqualFold(endpoint.Hostname(), "nezhagate.com")
 }
 
 func nezhaGateImageBody(input canvasGenerationInput) (map[string]any, error) {

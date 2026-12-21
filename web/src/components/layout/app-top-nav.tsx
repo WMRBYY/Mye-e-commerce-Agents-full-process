@@ -56,6 +56,7 @@ export function AppWorkspaceShell({ children }: { children: ReactNode }) {
     // 三个模式都用窄图标栏；创作模式额外带对话悬浮面板与每日签到。
     const teamWorkspace = pathname.startsWith("/teams/");
     const modeShell = !hideChrome && !teamWorkspace;
+    const creationHome = modeShell && creationWorkspace;
     const effectiveSidebarCollapsed = !mobileViewport && desktopSidebarCollapsed;
 
     useEffect(() => {
@@ -107,7 +108,7 @@ export function AppWorkspaceShell({ children }: { children: ReactNode }) {
         <WorkspaceTopBar
             sidebarOpen={mobileViewport ? mobileSidebarExpanded : !desktopSidebarCollapsed}
             onToggleSidebar={toggleSidebar}
-            leading={modeShell ? <WorkspaceModeEntry onOpen={handleNavClick} /> : undefined}
+            leading={modeShell ? <WorkspaceModeEntry key={userScope || "guest"} mode={mode} showCreationHint={creationHome} onOpen={handleNavClick} /> : undefined}
         />
     ) : null;
     const sidebarScrim = !hideChrome && mobileSidebarExpanded ? <button type="button" className="app-workspace-sidebar-scrim lg:hidden" aria-label={t("shell.collapseSidebar")} onClick={() => setMobileSidebarExpanded(false)} /> : null;

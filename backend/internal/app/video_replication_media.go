@@ -363,7 +363,7 @@ func (s *Service) saveVideoReplicationFile(userID, path, name, kind string, widt
 	if err != nil {
 		return nil, err
 	}
-	return s.UploadResourceFile(userID, name, info.Size(), kind, width, height, durationMs, file, identity)
+	return s.UploadResourceFileSync(userID, name, info.Size(), kind, width, height, durationMs, file, identity)
 }
 
 // videoReplicationTranscriber 把 16k 单声道 wav 转成带时间戳的台词段。

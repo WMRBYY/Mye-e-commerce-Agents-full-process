@@ -1,0 +1,225 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>MeiyeAI 营销助手</title>
+  <link rel="stylesheet" href="./popup.css" />
+</head>
+<body>
+  <div class="pop-shell">
+    <div class="pop-ambient" aria-hidden="true"></div>
+
+    <div class="pop-wrap">
+      <!-- 顶部栏：品牌 + 版本胶囊 + 状态徽章 + 检查更新/刷新 & 重载按钮 -->
+      <header class="pop-head">
+        <div class="pop-brand">
+          <span class="pop-logo" aria-hidden="true">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor">
+              <path opacity=".65" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" d="M8.3 8.6V6.8a3.7 3.7 0 0 1 7.4 0v1.8" />
+              <path fill-rule="evenodd" d="M5.5 7.5h13a2 2 0 0 1 2 2.2l-1 8a3.3 3.3 0 0 1-3.2 2.8H7.7a3.3 3.3 0 0 1-3.3-2.8l-.9-8a2 2 0 0 1 2-2.2Zm5.9 3.5a.6.6 0 0 1 1.2 0l.6 1.6c.2.4.5.8.9.9l1.6.6a.6.6 0 0 1 0 1.2l-1.6.6c-.4.2-.7.5-.9.9l-.6 1.6a.6.6 0 0 1-1.2 0l-.6-1.6a1.7 1.7 0 0 0-.9-.9l-1.6-.6a.6.6 0 0 1 0-1.2l1.6-.6c.4-.1.7-.5.9-.9Z" />
+            </svg>
+          </span>
+          <div class="pop-brand-text">
+            <h1>MeiyeAI 营销助手</h1>
+            <div class="pop-brand-meta">
+              <button id="ext-version-btn" type="button" class="ver-pill" title="点击检查新版本">v0.3.0</button>
+              <span class="meta-dot"></span>
+              <span class="meta-safe">只填不存密</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="pop-head-right">
+          <span id="conn-badge" class="badge" data-state="idle">
+            <span class="badge-dot" aria-hidden="true"></span>
+            <span id="conn-badge-text">检测中</span>
+          </span>
+          <button
+            id="check-update-btn"
+            type="button"
+            class="icon-btn"
+            title="刷新状态并检查更新"
+            aria-label="刷新状态并检查更新"
+          >
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21 12a9 9 0 1 1-2.64-6.36" />
+              <polyline points="21 3 21 9 15 9" />
+            </svg>
+            <span id="update-dot" class="icon-dot" hidden></span>
+          </button>
+          <button
+            id="reload-ext-btn"
+            type="button"
+            class="icon-btn"
+            title="重载插件（覆盖新版文件后点此立即生效）"
+            aria-label="重载插件"
+          >
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8" />
+              <path d="M21 3v5h-5" />
+              <path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16" />
+              <path d="M8 16H3v5" />
+            </svg>
+          </button>
+        </div>
+      </header>
+
+      <!-- 轻量操作提示条 -->
+      <div id="toast-bar" class="toast-bar" hidden role="status" aria-live="polite"></div>
+
+      <!-- 版本更新提示卡（仅发现新版本时显示） -->
+      <section id="update-banner" class="card update-card" hidden>
+        <div class="update-top">
+          <div class="update-title-wrap">
+            <span class="update-spark" aria-hidden="true">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M12 3v12" />
+                <path d="m7 10 5 5 5-5" />
+                <path d="M5 20h14" />
+              </svg>
+            </span>
+            <strong class="update-title">发现新版本</strong>
+          </div>
+          <span id="update-version-pill" class="update-ver-pill">v0.3.0 → v0.3.1</span>
+        </div>
+
+        <ul id="update-highlights" class="update-list"></ul>
+
+        <button id="one-click-update-btn" type="button" class="btn-primary update-cta">
+          一键更新
+        </button>
+
+        <div id="update-downloaded-panel" class="update-next" hidden>
+          <p class="update-next-tip">已开始下载升级包，解压覆盖原扩展目录后点击下方按钮立即生效：</p>
+          <div class="update-next-actions">
+            <button id="update-reload-now-btn" type="button" class="btn-primary btn-sm">立即重载生效</button>
+            <button id="open-extensions-btn" type="button" class="btn btn-sm">打开扩展管理页</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- 已关联账号信息卡 -->
+      <section id="paired-section" class="card identity-card" hidden>
+        <div class="identity-row">
+          <div id="account-avatar" class="avatar-chip" aria-hidden="true">M</div>
+          <div class="identity-info">
+            <div class="identity-name-row">
+              <strong id="account-label" class="identity-name">--</strong>
+            </div>
+            <div class="identity-ws-row">
+              <span id="workspace-label" class="ws-pill">--</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="metrics-grid">
+          <div class="metric-tile">
+            <span class="metric-label">活跃发布任务</span>
+            <strong id="active-task-count" class="metric-value is-accent">0 个任务</strong>
+          </div>
+          <div class="metric-tile">
+            <span class="metric-label">扩展版本状态</span>
+            <strong id="version-state-label" class="metric-value">v0.3.0 · 最新</strong>
+          </div>
+        </div>
+      </section>
+
+      <!-- 未关联配对卡 -->
+      <section id="unpaired-section" class="card pair-card" hidden>
+        <p class="hint">可在 MeiyeAI「营销工作台」右上角一键关联，或在下方输入一次性配对码：</p>
+        <input
+          id="api-origin-input"
+          class="input"
+          type="url"
+          value="https://meiyeai.cn"
+          placeholder="服务端地址 (如 https://meiyeai.cn)"
+        />
+        <input
+          id="pair-code-input"
+          class="input"
+          type="text"
+          placeholder="一次性配对码 (如 MYP-XXXX-XXXX)"
+        />
+        <button id="manual-pair-btn" type="button" class="btn-primary">确认配对连接</button>
+        <p id="pair-error" class="err" hidden></p>
+      </section>
+
+      <!-- 主流平台本地登录检查（2×2 玻璃磁贴，点击未登录卡片可直达官方登录页） -->
+      <section class="card">
+        <div class="sec-head">
+          <div class="sec-title-group">
+            <strong>平台本地登录状态</strong>
+            <span class="sec-sub">点击未登录平台可直达</span>
+          </div>
+          <button id="check-login-btn" type="button" class="btn-mini">一键检查</button>
+        </div>
+
+        <div id="login-check-list" class="platform-grid">
+          <button type="button" class="plat-tile" data-plat-btn="douyin">
+            <div class="plat-tile-top">
+              <span class="plat-dot" style="--plat-color: #fe2c55"></span>
+              <span class="plat-name">抖音创作者</span>
+            </div>
+            <em data-plat="douyin" class="plat-status">待检查</em>
+          </button>
+
+          <button type="button" class="plat-tile" data-plat-btn="xiaohongshu">
+            <div class="plat-tile-top">
+              <span class="plat-dot" style="--plat-color: #ff2442"></span>
+              <span class="plat-name">小红书创作</span>
+            </div>
+            <em data-plat="xiaohongshu" class="plat-status">待检查</em>
+          </button>
+
+          <button type="button" class="plat-tile" data-plat-btn="kuaishou">
+            <div class="plat-tile-top">
+              <span class="plat-dot" style="--plat-color: #ff6600"></span>
+              <span class="plat-name">快手创作者</span>
+            </div>
+            <em data-plat="kuaishou" class="plat-status">待检查</em>
+          </button>
+
+          <button type="button" class="plat-tile" data-plat-btn="wechat_channels">
+            <div class="plat-tile-top">
+              <span class="plat-dot" style="--plat-color: #07c160"></span>
+              <span class="plat-name">微信视频号</span>
+            </div>
+            <em data-plat="wechat_channels" class="plat-status">待检查</em>
+          </button>
+        </div>
+      </section>
+
+      <!-- 主操作区 -->
+      <footer class="pop-footer">
+        <div class="pop-actions-grid">
+          <button id="open-sidepanel-btn" type="button" class="btn">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="3" y="3" width="18" height="18" rx="3" />
+              <line x1="15" y1="3" x2="15" y2="21" />
+            </svg>
+            进度侧边栏
+          </button>
+          <button id="open-workbench-btn" type="button" class="btn-primary">
+            打开营销工作台
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M5 12h14" />
+              <path d="m12 5 7 7-7 7" />
+            </svg>
+          </button>
+        </div>
+
+        <div class="pop-utility">
+          <div class="pop-utility-left">
+            <button id="footer-check-update-btn" type="button" class="link-btn">检查更新</button>
+            <span class="util-sep" aria-hidden="true">·</span>
+            <button id="footer-reload-btn" type="button" class="link-btn">重载插件</button>
+          </div>
+          <button id="unlink-btn" type="button" class="link-btn is-danger" hidden>解除关联</button>
+        </div>
+      </footer>
+    </div>
+  </div>
+  <script type="module" src="./popup.js"></script>
+</body>
+</html>

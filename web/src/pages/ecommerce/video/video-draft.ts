@@ -14,6 +14,7 @@ export type VideoDraft = {
     model?: string;
     feature: EcommerceVideoFeature;
     kind: ReplaceKind;
+    combinationTargets?: Array<"product" | "model" | "background">;
     images: Array<Pick<DraftImage, "slot" | "category" | "resourceId" | "name" | "durationMs" | "canvasNodeId">>;
     video: Pick<DraftVideo, "resourceId" | "name" | "durationMs" | "width" | "height" | "projectId" | "canvasNodeId"> | null;
     linkText: string;

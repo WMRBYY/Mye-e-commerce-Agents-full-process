@@ -13,10 +13,10 @@ import { PhoneLoginCard } from "./phone-login-card";
 
 export default function LoginPage() {
     const [params] = useSearchParams();
-    return params.get("mode") === "phone" ? <PhoneLoginCard /> : <PasswordLoginPage />;
+    return params.get("mode") === "admin" ? <AdminLoginPage /> : <PhoneLoginCard />;
 }
 
-function PasswordLoginPage() {
+function AdminLoginPage() {
     const navigate = useNavigate();
     const [params] = useSearchParams();
     const { message } = App.useApp();
@@ -27,7 +27,7 @@ function PasswordLoginPage() {
     const [methods, setMethods] = useState<VerificationMethod[]>([]);
     const [method, setMethod] = useState<"password" | VerificationMethod>("password");
     const [verification, setVerification] = useState({ ...emptyVerification });
-    const next = params.has("next") ? safeLoginNext(params.get("next")) : params.get("mode") === "admin" ? "/admin" : "/shop";
+    const next = params.has("next") ? safeLoginNext(params.get("next")) : "/admin";
     const forgotPasswordURL = `/forgot-password?next=${encodeURIComponent(next)}`;
     const user = useUserStore((state) => state.user);
     const hydrated = useUserStore((state) => state.hydrated);

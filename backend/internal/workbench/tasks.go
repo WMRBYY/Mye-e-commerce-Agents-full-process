@@ -12,7 +12,9 @@ import (
 )
 
 type TaskInput struct {
-	EcommerceProjectID string          `json:"ecommerceProjectId,omitempty"`
+	EcommerceProjectID string `json:"ecommerceProjectId,omitempty"`
+	// VideoReplicationProjectID 只供视频复刻内部出图调用方使用（首帧定妆锚点、元素参考图），不从外部 HTTP JSON 接受。
+	VideoReplicationProjectID string `json:"-"`
 	ClientSubmissionID string          `json:"clientSubmissionId,omitempty"`
 	Kind               string          `json:"kind"`
 	ToolID             string          `json:"toolId"`

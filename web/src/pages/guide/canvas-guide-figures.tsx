@@ -477,7 +477,7 @@ export function MockShare() {
         <div className="cg-share">
             <div className="cg-side-head">分享画布<span>×</span></div>
             <div className="cg-chip-row"><span className="is-on">长期有效</span><span>7 天有效</span><span>30 天有效</span></div>
-            <div className="cg-share-link">https://example.invalid/share/canvas/••••••</div>
+            <div className="cg-share-link">https://meiyeai.cn/share/canvas/••••••</div>
             <span className="cg-btn-primary">创建并复制链接</span>
         </div>
     );

@@ -37,7 +37,9 @@ import { buildCreationMentionReferences, type CreationReference } from "@/compon
 import { creationVideoConfig, creationVideoSettings } from "@/components/creation-shared/creation-generation-config";
 import { CreationComposer } from "@/components/creation-shared/creation-workspace";
 import { HomeMentionButton, HomeModeMenu, HomeSkillsButton, type HomeMode } from "@/components/creation-shared/home/home-composer-tools";
+import type { CreationLaunch } from "@/components/creation-shared/creation-launch";
 import type { CreationReferenceDrop } from "@/components/creation-shared/creation-reference-drop";
+import { preloadWorkspaceRoute } from "@/lib/workspace-route-modules";
 import { createDramaCanvas, type DramaGenerationSpec } from "./drama-launch";
 import "@/components/creation-shared/home/home-jimeng.css";
 import "./drama-composer.css";
@@ -89,6 +91,7 @@ export function DramaComposer({ seed }: { seed?: { text: string; id: number } })
     const rememberImageSettings = useCreationPreferencesStore((state) => state.rememberImageSettings);
     const rememberVideoSettings = useCreationPreferencesStore((state) => state.rememberVideoSettings);
     const prefs = useMemo(readPrefs, []);
+    const [canvasEnabled, setCanvasEnabled] = useState(prefs.canvas !== false || (prefs.mode ?? "agent") === "agent");
     const [mode, setMode] = useState<DramaMode>(prefs.mode || "agent");
     const [text, setText] = useState("");
     const [ratio, setRatio] = useState(creationPreferences.image?.ratio || "1:1");
@@ -112,9 +115,10 @@ export function DramaComposer({ seed }: { seed?: { text: string; id: number } })
         composerFocusRef.current?.focus();
     }, [seed]);
     useEffect(() => {
-        writePrefs({ mode });
-    }, [mode]);
+        writePrefs({ canvas: canvasEnabled, mode });
+    }, [canvasEnabled, mode]);
     useEffect(() => {
+        preloadWorkspaceRoute("/drama/chat");
     }, []);
     useEffect(() => {
         setAddedSkills([]);
@@ -298,6 +302,7 @@ export function DramaComposer({ seed }: { seed?: { text: string; id: number } })
     const setModeFromHome = (next: HomeMode) => {
         if (next !== "agent" && next !== "image" && next !== "video") return;
         setMode(next);
+        if (next === "agent") setCanvasEnabled(true);
     };
     const updateModel = (value: string) => useConfigStore.getState().updateConfig(creationMode === "text" ? "textModel" : creationMode === "image" ? "imageModel" : "videoModel", value);
     const setComposerRatio = (value: string) => {
@@ -347,7 +352,7 @@ export function DramaComposer({ seed }: { seed?: { text: string; id: number } })
             return;
         }
         if (!requireLogin()) return;
-        if (!canvasHydrated) {
+        if ((mode === "agent" || canvasEnabled) && !canvasHydrated) {
             message.warning("画布还在恢复，请稍候再试");
             return;
         }
@@ -365,6 +370,26 @@ export function DramaComposer({ seed }: { seed?: { text: string; id: number } })
             const replacement = mode === "agent" && upload ? `@[asset:${upload.assetId}]` : `@${reference.label}`;
             return value.split(canvasResourceMentionToken(reference)).join(replacement);
         }, prompt);
+        if (mode !== "agent" && !canvasEnabled) {
+            const launch: CreationLaunch = {
+                id: crypto.randomUUID(),
+                userId: userId!,
+                mode,
+                prompt,
+                model: selectedModel,
+                ratio,
+                resolution: mode === "video" ? videoQuality : imageResolution,
+                seconds: mode === "video" ? Number(seconds) : undefined,
+                count,
+                quality,
+                imageParameters,
+                transparentBackground: config.transparentBackground,
+                attachments,
+            };
+            setLaunching(true);
+            navigate("/drama/chat?conversation=new", { state: { creationLaunch: launch } });
+            return;
+        }
         setLaunching(true);
         const startedAt = Date.now();
         try {
@@ -488,6 +513,12 @@ export function DramaComposer({ seed }: { seed?: { text: string; id: number } })
                         }}
                         disabled={busy}
                     />
+                    <Tooltip title={canvasEnabled ? "发送后进入画布" : "发送后进入短剧对话"}>
+                        <label className="dr-canvas-toggle">
+                            <Switch checked={canvasEnabled} onChange={setCanvasEnabled} disabled={mode === "agent" || busy} aria-label="画布" />
+                            <span>画布</span>
+                        </label>
+                    </Tooltip>
                 </>
             ),
             showTextStreaming: false,
@@ -528,7 +559,7 @@ export function DramaComposer({ seed }: { seed?: { text: string; id: number } })
                     <CreationComposer {...composerProps} />
                 </div>
             </div>
-            {launching ? createPortal(<LaunchOverlay mode={mode} canvas reduced={Boolean(reduced)} />, document.body) : null}
+            {launching ? createPortal(<LaunchOverlay mode={mode} canvas={canvasEnabled || mode === "agent"} reduced={Boolean(reduced)} />, document.body) : null}
         </>
     );
 }

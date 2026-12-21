@@ -6,49 +6,111 @@ import { Clock3, Layers } from "lucide-react";
 import { ShopCanvasGlyph } from "./shop-canvas-glyph";
 import { AppModal } from "@/components/ui/product/app-modal";
 import { getResourceAccess, resolveResourceAccessURL, resourceStorageKey } from "@/services/api/resources";
+import { resolveImageUrl } from "@/services/image-storage";
 import { hydrateCanvasVideoPreview } from "@/services/canvas-video-preview";
 import { localForageStorageForScope } from "@/lib/localforage-storage";
+import { getActiveUserScope } from "@/lib/user-scope";
+import type { CanvasNodeMetadata } from "@/types/canvas";
 import { readShopCanvasProjects, saveShopCanvasProjects, SHOP_CANVAS_SNAPSHOT_SAVED, shopCanvasProjectLayerKey, type ShopCanvasProject } from "./shop-canvas-projects";
 import { duplicateCanvasProject, readCanvasProjectCovers, saveCanvasCover } from "./shop-canvas-project-actions";
-import type { ShopCanvasProjectCover } from "./shop-canvas-project-cover";
+import { isShopCanvasImageCover, shopCanvasCoverKey, type ShopCanvasProjectCover } from "./shop-canvas-project-cover";
 
-const coverKey = (cover: ShopCanvasProjectCover) => (cover.kind === "custom" ? cover.src : `${cover.kind}:${cover.resourceId}`);
+type ImageCoverStep = { variant: "thumbnail" | "original"; forceRefresh?: boolean };
+const IMAGE_COVER_STEPS: readonly ImageCoverStep[] = [
+    { variant: "thumbnail" },
+    { variant: "original" },
+    { variant: "original", forceRefresh: true },
+];
 
 function ProjectImageCover({ resourceId, alt, onError }: { resourceId: string; alt: string; onError: () => void }) {
-    const [variant, setVariant] = useState<"thumbnail-small" | "original">("thumbnail-small");
+    const [stepIndex, setStepIndex] = useState(0);
     const [src, setSrc] = useState("");
     const failure = useRef(onError);
     failure.current = onError;
-    const fail = () => (variant === "thumbnail-small" ? setVariant("original") : failure.current());
+    const advance = () => {
+        if (stepIndex + 1 < IMAGE_COVER_STEPS.length) setStepIndex((index) => index + 1);
+        else failure.current();
+    };
     useEffect(() => {
         let alive = true;
         setSrc("");
-        void getResourceAccess(resourceStorageKey(resourceId), "display", variant)
+        const step = IMAGE_COVER_STEPS[stepIndex];
+        if (!step) {
+            failure.current();
+            return;
+        }
+        void getResourceAccess(resourceStorageKey(resourceId), "display", step.variant, "", step.forceRefresh ? { forceRefresh: true } : undefined)
             .then((access) => {
                 if (alive) setSrc(resolveResourceAccessURL(access.url));
             })
             .catch(() => {
                 if (alive) {
-                    if (variant === "thumbnail-small") setVariant("original");
+                    if (stepIndex + 1 < IMAGE_COVER_STEPS.length) setStepIndex((index) => index + 1);
                     else failure.current();
                 }
             });
         return () => {
             alive = false;
         };
-    }, [resourceId, variant]);
-    return src ? <img src={src} alt={alt} decoding="async" onError={fail} /> : <ShopCanvasGlyph name="workflows" size={30} aria-hidden="true" />;
+    }, [resourceId, stepIndex]);
+    return src ? <img src={src} alt={alt} decoding="async" onError={advance} /> : <ShopCanvasGlyph name="workflows" size={30} aria-hidden="true" />;
+}
+
+function ProjectLocalImageCover({ storageKey, fallbackSrc, alt, onError }: { storageKey: string; fallbackSrc?: string; alt: string; onError: () => void }) {
+    const [src, setSrc] = useState("");
+    const failure = useRef(onError);
+    failure.current = onError;
+    useEffect(() => {
+        let alive = true;
+        setSrc("");
+        void resolveImageUrl(storageKey, fallbackSrc || "")
+            .then((resolved) => {
+                if (!alive) return;
+                if (resolved) setSrc(resolved);
+                else failure.current();
+            })
+            .catch(() => {
+                if (alive) {
+                    if (fallbackSrc) setSrc(fallbackSrc);
+                    else failure.current();
+                }
+            });
+        return () => {
+            alive = false;
+        };
+    }, [storageKey, fallbackSrc]);
+    return src ? <img src={src} alt={alt} decoding="async" onError={onError} /> : <ShopCanvasGlyph name="workflows" size={30} aria-hidden="true" />;
 }
 
 /** The server may not have a video poster yet; reuse the same hydration as PassiveVideoPoster. */
-function ProjectVideoCover({ resourceId, alt, onError }: { resourceId: string; alt: string; onError: () => void }) {
+function ProjectVideoCover({
+    resourceId,
+    videoPreview,
+    alt,
+    onError,
+}: {
+    resourceId: string;
+    videoPreview?: CanvasNodeMetadata["videoPreview"];
+    alt: string;
+    onError: () => void;
+}) {
     const [src, setSrc] = useState("");
     const failure = useRef(onError);
     failure.current = onError;
     useEffect(() => {
         const controller = new AbortController();
         let localUrl = "";
-        void hydrateCanvasVideoPreview({ id: "project-cover", metadata: { storageKey: resourceStorageKey(resourceId) } }, controller.signal, "thumbnail-small")
+        void hydrateCanvasVideoPreview(
+            {
+                id: "project-cover",
+                metadata: {
+                    storageKey: resourceStorageKey(resourceId),
+                    ...(videoPreview ? { videoPreview } : {}),
+                },
+            },
+            controller.signal,
+            "thumbnail-small",
+        )
             .then((poster) => {
                 if (!poster) {
                     if (!controller.signal.aborted) failure.current();
@@ -68,39 +130,67 @@ function ProjectVideoCover({ resourceId, alt, onError }: { resourceId: string; a
             controller.abort();
             if (localUrl.startsWith("blob:")) URL.revokeObjectURL(localUrl);
         };
-    }, [resourceId]);
+    }, [resourceId, videoPreview]);
     return src ? <img src={src} alt={alt} decoding="async" onError={onError} /> : <ShopCanvasGlyph name="workflows" size={30} aria-hidden="true" />;
 }
 
 export function ShopCanvasProjectCard({ project, scope, userId, onOpen, onChange }: { project: ShopCanvasProject; scope: string; userId: string; onOpen: () => void; onChange: () => void }) {
     const { message } = App.useApp();
+    const canvasHydrated = useCanvasStore((state) => state.hydrated);
+    const storeProject = useCanvasStore((state) =>
+        state.projects.find((item) => item.id === project.id) ||
+        (state.drafts[project.id]?.scope === getActiveUserScope() ? state.drafts[project.id]?.project : undefined),
+    );
     const [covers, setCovers] = useState<ShopCanvasProjectCover[]>([]);
     const [failedCovers, setFailedCovers] = useState<string[]>([]);
     const thumbnail = useRef<HTMLSpanElement>(null);
-    const cover = covers.find((candidate) => !failedCovers.includes(coverKey(candidate)));
-    const imageCount = covers.filter((candidate) => candidate.kind === "image").length;
+    const projectRef = useRef(project);
+    projectRef.current = project;
+    const refreshTriggerRef = useRef<(() => void) | null>(null);
+    const cover = covers.find((candidate) => !failedCovers.includes(shopCanvasCoverKey(candidate)));
+    const imageCount = covers.filter(isShopCanvasImageCover).length;
     const [editing, setEditing] = useState<"rename" | "delete" | null>(null);
     const [name, setName] = useState(project.name);
     const [busy, setBusy] = useState(false);
     const input = useRef<HTMLInputElement>(null);
+
     useEffect(() => {
         const key = shopCanvasProjectLayerKey(userId, project.id);
+        let disposed = false;
         let revision = 0;
         let visible = false;
         let loading = false;
+        let queued = false;
         let retry = true;
         setCovers([]);
+        setFailedCovers([]);
+
         const refresh = async () => {
-            if (loading) return;
+            if (!visible || disposed) return;
+            if (loading) {
+                queued = true;
+                return;
+            }
             loading = true;
-            const request = ++revision;
-            const candidates = await readCanvasProjectCovers(scope, userId, project).catch(() => []);
-            loading = false;
-            if (request !== revision) return;
-            retry = candidates.length === 0;
-            setCovers(candidates);
-            setFailedCovers([]);
+            try {
+                do {
+                    queued = false;
+                    const request = ++revision;
+                    const candidates = await readCanvasProjectCovers(scope, userId, projectRef.current).catch(() => []);
+                    if (disposed || request !== revision) return;
+                    retry = candidates.length === 0;
+                    setCovers(candidates);
+                    setFailedCovers([]);
+                } while (queued && !disposed);
+            } finally {
+                loading = false;
+            }
         };
+
+        refreshTriggerRef.current = () => {
+            if (visible) void refresh();
+        };
+
         const observeSnapshot = (event: Event) => {
             const changed = (event as CustomEvent<{ key: string; scope: string }>).detail;
             if (visible && changed?.key === key && changed.scope === scope) void refresh();
@@ -132,14 +222,26 @@ export function ShopCanvasProjectCard({ project, scope, userId, onOpen, onChange
             if (visible && retry && document.visibilityState === "visible") void refresh();
         }, 15000);
         return () => {
+            disposed = true;
             revision++;
+            refreshTriggerRef.current = null;
             observer?.disconnect();
             window.removeEventListener(SHOP_CANVAS_SNAPSHOT_SAVED, observeSnapshot);
             window.removeEventListener("focus", refreshVisible);
             window.removeEventListener("online", refreshVisible);
             window.clearInterval(timer);
         };
-    }, [scope, userId, project.id, project.coverKey, project.updatedAt]);
+    }, [scope, userId, project.id]);
+
+    useEffect(() => {
+        refreshTriggerRef.current?.();
+    }, [canvasHydrated, project.coverKey, project.updatedAt, project.unified, storeProject?.updatedAt, storeProject?.nodes]);
+
+    const markCoverFailed = (candidate: ShopCanvasProjectCover) => {
+        const key = shopCanvasCoverKey(candidate);
+        setFailedCovers((failed) => (failed.includes(key) ? failed : [...failed, key]));
+    };
+
     const run = async (action: () => Promise<void> | void) => {
         if (busy) return;
         setBusy(true);
@@ -189,11 +291,36 @@ export function ShopCanvasProjectCard({ project, scope, userId, onOpen, onChange
             <button type="button" className="sp-canvas-project" onClick={onOpen}>
                 <span ref={thumbnail} className="sp-canvas-project-preview">
                     {cover?.kind === "video" ? (
-                        <ProjectVideoCover key={`${scope}:${coverKey(cover)}`} resourceId={cover.resourceId} alt={`${project.name} 视频封面`} onError={() => setFailedCovers((failed) => [...failed, coverKey(cover)])} />
+                        <ProjectVideoCover
+                            key={`${scope}:${shopCanvasCoverKey(cover)}`}
+                            resourceId={cover.resourceId}
+                            videoPreview={cover.videoPreview}
+                            alt={`${project.name} 视频封面`}
+                            onError={() => markCoverFailed(cover)}
+                        />
                     ) : cover?.kind === "image" ? (
-                        <ProjectImageCover key={`${scope}:${coverKey(cover)}`} resourceId={cover.resourceId} alt={`${project.name} 封面`} onError={() => setFailedCovers((failed) => [...failed, coverKey(cover)])} />
-                    ) : cover?.kind === "custom" ? (
-                        <img key={coverKey(cover)} src={cover.src} alt={`${project.name} 封面`} decoding="async" onError={() => setFailedCovers((failed) => [...failed, coverKey(cover)])} />
+                        <ProjectImageCover
+                            key={`${scope}:${shopCanvasCoverKey(cover)}`}
+                            resourceId={cover.resourceId}
+                            alt={`${project.name} 封面`}
+                            onError={() => markCoverFailed(cover)}
+                        />
+                    ) : cover?.kind === "image-local" ? (
+                        <ProjectLocalImageCover
+                            key={`${scope}:${shopCanvasCoverKey(cover)}`}
+                            storageKey={cover.storageKey}
+                            fallbackSrc={cover.fallbackSrc}
+                            alt={`${project.name} 封面`}
+                            onError={() => markCoverFailed(cover)}
+                        />
+                    ) : cover?.kind === "image-url" || cover?.kind === "custom" ? (
+                        <img
+                            key={shopCanvasCoverKey(cover)}
+                            src={cover.src}
+                            alt={`${project.name} 封面`}
+                            decoding="async"
+                            onError={() => markCoverFailed(cover)}
+                        />
                     ) : (
                         <ShopCanvasGlyph name="workflows" size={30} aria-hidden="true" />
                     )}

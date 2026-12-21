@@ -20,6 +20,9 @@ export type VideoReplicationParameters = {
     viral?: ViralPlanOptions;
     /** 爆款策划生成项目：对应的策划草稿项目 ID（服务端写入）。 */
     viralSource?: string;
+    /** 作品分类标签（服务端生成时固化，便于生成作品按带货类型筛选）。 */
+    workCategory?: string;
+    workTemplate?: string;
     model?: string;
     logicalModelId?: string;
     channelId?: string;
@@ -175,6 +178,9 @@ export type VideoReplicationShot = {
     sourceShot?: string;
     sourceStartMs?: number;
     sourceEndMs?: number;
+    productionMode?: "ai_original" | "reference_driven" | "real_clip_bg_replace";
+    sceneName?: string;
+    refClipId?: string;
     prompt: string;
 };
 
@@ -544,7 +550,21 @@ export function startVideoReplication(id: string, input: { originalSpeed?: boole
     return http.post<VideoReplicationProject>(`${base}/${encodeURIComponent(id)}/start`, input);
 }
 
-export function retryViralVideoSegment(id: string, segmentRetry: { shotId: string; attemptId: string; prompt: string }) {
+export function retryViralVideoSegment(
+    id: string,
+    segmentRetry: {
+        shotId: string;
+        attemptId: string;
+        prompt: string;
+        allowCompleted?: boolean;
+        model?: string;
+        logicalModelId?: string;
+        channelId?: string;
+        modelLabel?: string;
+        ratio?: string;
+        resolution?: string;
+    },
+) {
     return http.post<VideoReplicationProject>(`${base}/${encodeURIComponent(id)}/start`, { segmentRetry });
 }
 
@@ -630,7 +650,13 @@ export type VideoReplicationVoice = {
 };
 
 export type VideoReplicationQuality = {
-    creative?: { status: "passed" | "deviated" | "unavailable"; detail: string; issues?: { dimension: string; start: number; end: number; expected: string; observed: string; suggestion: string }[]; checkedAt: string };
+    creative?: {
+        status: "passed" | "deviated" | "unavailable";
+        hasCritical?: boolean;
+        detail: string;
+        issues?: { dimension: string; severity?: "critical" | "warning"; segmentIndex?: number; start: number; end: number; expected: string; observed: string; suggestion: string }[];
+        checkedAt: string;
+    };
     passed: boolean;
     durationMs: number;
     expectedMs: number;

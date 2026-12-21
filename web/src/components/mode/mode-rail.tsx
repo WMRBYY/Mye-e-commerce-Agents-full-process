@@ -1,11 +1,10 @@
 import { AnimatePresence, LayoutGroup, motion, useReducedMotion } from "motion/react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Link, useLocation } from "react-router";
 
 import { modeTitle } from "@/components/mode/mode-switcher";
 import { RailIcon, type RailIconName } from "@/components/mode/mode-icons";
-import { CommerceRailIcon, type CommerceRailIconName } from "@/components/mode/commerce-rail-icon";
 import { preloadWorkspaceRoute } from "@/lib/workspace-route-modules";
 import { preloadShopPage } from "@/pages/shop/shop-preload";
 import { useUserStore } from "@/stores/use-user-store";
@@ -15,40 +14,43 @@ import type { WorkspaceMode } from "@/stores/use-workspace-mode-store";
 import "./mode-shell.css";
 
 type FlyoutKind = "chat";
-type RailItem = { id: string; label: string; to: string; badge?: string; match?: (pathname: string) => boolean; flyout?: FlyoutKind } & ({ icon: RailIconName; commerceIcon?: never } | { icon?: never; commerceIcon: CommerceRailIconName });
+type RailItem = { id: string; label: string; title?: string; icon: RailIconName; to: string; badge?: string; match?: (pathname: string) => boolean; flyout?: FlyoutKind };
 
 function railItems(mode: WorkspaceMode, features: ReturnType<typeof useUserStore.getState>["features"]): RailItem[] {
     if (mode === "create")
         return [
-            { id: "home", label: "首页", icon: "home", to: "/", match: (p) => p === "/" || p === "/create" },
-            { id: "chat", label: "对话", icon: "chat", to: "/?history=conversations", match: () => false, flyout: "chat" },
-            ...(features.shortDramaEnabled ? [{ id: "studio", label: "短剧", icon: "drama" as const, to: "/projects", badge: "New" }] : []),
-            { id: "canvas", label: "画布", icon: "canvas", to: "/canvas" },
-            ...(features.imageWorkbenchEnabled ? [{ id: "image", label: "生图", icon: "image" as const, to: "/toolbox/image" }] : []),
-            ...(features.videoWorkbenchEnabled ? [{ id: "video", label: "视频", icon: "video" as const, to: "/toolbox/video" }] : []),
-            { id: "skills", label: "技能", icon: "skills", to: "/skills" },
-            ...(features.pluginCenterEnabled ? [{ id: "plugins", label: "插件", icon: "plugins" as const, to: "/plugins" }] : []),
-            { id: "assets", label: "资产", icon: "assets", to: "/assets" },
-            ...(features.taskCenterEnabled ? [{ id: "tasks", label: "作品", icon: "folder" as const, to: "/tasks" }] : []),
+            { id: "home", label: "首页", title: "创作首页", icon: "home", to: "/", match: (p) => p === "/" || p === "/create" },
+            { id: "chat", label: "对话", title: "历史对话", icon: "chat", to: "/?history=conversations", match: () => false, flyout: "chat" },
+            ...(features.shortDramaEnabled ? [{ id: "studio", label: "短剧", title: "短剧工坊", icon: "drama" as const, to: "/projects", badge: "New" }] : []),
+            { id: "canvas", label: "画布", title: "无限画布", icon: "canvas", to: "/canvas" },
+            ...(features.imageWorkbenchEnabled ? [{ id: "image", label: "生图", title: "图像生成", icon: "image" as const, to: "/toolbox/image" }] : []),
+            ...(features.videoWorkbenchEnabled ? [{ id: "video", label: "视频", title: "视频生成", icon: "video" as const, to: "/toolbox/video" }] : []),
+            { id: "skills", label: "技能", title: "创作技能", icon: "skills", to: "/skills" },
+            ...(features.pluginCenterEnabled ? [{ id: "plugins", label: "插件", title: "插件中心", icon: "plugins" as const, to: "/plugins" }] : []),
+            { id: "marketing", label: "营销", title: "营销工作台", icon: "marketing", to: "/marketing" },
+            { id: "assets", label: "资产", title: "数字资产", icon: "assets", to: "/assets" },
+            ...(features.taskCenterEnabled ? [{ id: "tasks", label: "作品", title: "创作作品", icon: "folder" as const, to: "/tasks" }] : []),
         ];
     if (mode === "ecommerce")
         return [
-            { id: "home", label: "首页", commerceIcon: "home", to: "/shop", match: (p) => p === "/shop" },
-            { id: "image", label: "生图", commerceIcon: "spark", to: "/shop/image" },
-            { id: "detail", label: "详情图", commerceIcon: "detail", to: "/shop/detail", match: (p) => p.startsWith("/shop/detail") || p === "/ecommerce" },
-            { id: "canvas", label: "画布", commerceIcon: "canvas", to: "/shop/canvas" },
-            { id: "video", label: "视频复刻", commerceIcon: "video", to: "/shop/video" },
-            { id: "script", label: "剧本创作", commerceIcon: "script", to: "/shop/script" },
-            { id: "hot", label: "爆款视频", commerceIcon: "hot", to: "/shop/hot" },
-            { id: "works", label: "作品", commerceIcon: "folder", to: "/shop/works" },
+            { id: "home", label: "首页", title: "电商首页", icon: "home", to: "/shop", match: (p) => p === "/shop" },
+            { id: "image", label: "生图", title: "商品生图", icon: "image", to: "/shop/image" },
+            { id: "detail", label: "详情", title: "商品详情图", icon: "detail", to: "/shop/detail", match: (p) => p.startsWith("/shop/detail") || p === "/ecommerce" },
+            { id: "canvas", label: "画布", title: "无限画布", icon: "canvas", to: "/shop/canvas" },
+            { id: "video", label: "复刻", title: "视频复刻", icon: "video", to: "/shop/video" },
+            { id: "script", label: "短片", title: "视频创作", icon: "script", to: "/shop/script" },
+            { id: "hot", label: "热点", title: "爆款热点", icon: "hot", to: "/shop/hot" },
+            { id: "marketing", label: "营销", title: "营销工作台", icon: "marketing", to: "/marketing" },
+            { id: "works", label: "作品", title: "我的作品", icon: "folder", to: "/shop/works" },
         ];
     return [
-        { id: "home", label: "首页", icon: "home", to: "/drama", match: (p) => p === "/drama" },
-        ...(features.shortDramaEnabled ? [{ id: "studio", label: "短剧", icon: "drama" as const, to: "/projects", badge: "New" }] : []),
-        { id: "canvas", label: "画布", icon: "canvas", to: "/canvas" },
-        { id: "skills", label: "技能", icon: "skills", to: "/skills" },
-        { id: "assets", label: "资产", icon: "assets", to: "/assets" },
-        ...(features.taskCenterEnabled ? [{ id: "tasks", label: "作品", icon: "folder" as const, to: "/tasks" }] : []),
+        { id: "home", label: "首页", title: "短剧首页", icon: "home", to: "/drama", match: (p) => p === "/drama" },
+        { id: "chat", label: "对话", title: "剧本对话", icon: "chat", to: "/drama/chat?history=conversations", match: (p) => p === "/drama/chat", flyout: "chat" },
+        ...(features.shortDramaEnabled ? [{ id: "studio", label: "短剧", title: "短剧工坊", icon: "drama" as const, to: "/projects", badge: "New" }] : []),
+        { id: "canvas", label: "画布", title: "无限画布", icon: "canvas", to: "/canvas" },
+        { id: "skills", label: "技能", title: "创作技能", icon: "skills", to: "/skills" },
+        { id: "assets", label: "资产", title: "数字资产", icon: "assets", to: "/assets" },
+        ...(features.taskCenterEnabled ? [{ id: "tasks", label: "作品", title: "创作作品", icon: "folder" as const, to: "/tasks" }] : []),
     ];
 }
 
@@ -78,7 +80,7 @@ function ChatFlyout({ anchor, onEnter, onLeave, onDone, conversationPath }: { an
     );
 }
 
-export function ModeRail({ mode, mobileOpen, onNavigate }: { mode: WorkspaceMode; mobileOpen: boolean; onNavigate: () => void }) {
+export const ModeRail = memo(function ModeRail({ mode, mobileOpen, onNavigate }: { mode: WorkspaceMode; mobileOpen: boolean; onNavigate: () => void }) {
     const { pathname } = useLocation();
     const features = useUserStore((state) => state.features);
     const reduced = useReducedMotion();
@@ -107,6 +109,8 @@ export function ModeRail({ mode, mobileOpen, onNavigate }: { mode: WorkspaceMode
                             <Link
                                 key={item.id}
                                 to={item.to}
+                                title={item.title && item.title !== item.label ? item.title : undefined}
+                                aria-label={item.title || item.label}
                                 className="ms-rail-item"
                                 data-active={active || undefined}
                                 aria-current={active ? "page" : undefined}
@@ -120,6 +124,10 @@ export function ModeRail({ mode, mobileOpen, onNavigate }: { mode: WorkspaceMode
                                     preloadShopPage(item.to);
                                     if (item.flyout) open(item.flyout, event.currentTarget.getBoundingClientRect());
                                 }}
+                                onPointerDown={() => {
+                                    preloadWorkspaceRoute(item.to);
+                                    preloadShopPage(item.to);
+                                }}
                                 onPointerLeave={() => item.flyout && close()}
                             >
                                 {active ? <motion.span layoutId="ms-rail-active" className="ms-rail-active" transition={reduced ? { duration: 0 } : { type: "spring", stiffness: 520, damping: 38 }} /> : null}
@@ -128,7 +136,9 @@ export function ModeRail({ mode, mobileOpen, onNavigate }: { mode: WorkspaceMode
                                         {item.badge}
                                     </span>
                                 ) : null}
-                                <span className="ms-rail-icon">{item.commerceIcon ? <CommerceRailIcon name={item.commerceIcon} /> : <RailIcon name={item.icon} className="size-5" />}</span>
+                                <span className="ms-rail-icon">
+                                    <RailIcon name={item.icon} className="size-5" />
+                                </span>
                                 <span className="ms-rail-label">{item.label}</span>
                             </Link>
                         );
@@ -157,4 +167,4 @@ export function ModeRail({ mode, mobileOpen, onNavigate }: { mode: WorkspaceMode
             </AnimatePresence>
         </aside>
     );
-}
+});

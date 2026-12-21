@@ -24,7 +24,16 @@ func isAPIMartGPTImage2(input canvasGenerationInput) bool {
 	default:
 		return false
 	}
-	return providerUsesConfiguredHost(input.Config.BaseURL, "CANVAS_APIMART_HOSTS")
+	endpoint, err := url.Parse(strings.TrimSpace(input.Config.BaseURL))
+	if err != nil {
+		return false
+	}
+	switch strings.ToLower(endpoint.Hostname()) {
+	case "api.apimart.ai", "apimart-egress.meiyeai.cn":
+		return true
+	default:
+		return false
+	}
 }
 
 func apimartGPTImage2RequestBody(input canvasGenerationInput) (map[string]any, error) {

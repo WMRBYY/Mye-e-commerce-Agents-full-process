@@ -320,8 +320,24 @@ func (s *Service) processCanvasGenerationTask(ctx context.Context, userID string
 		var taskErr error
 		if draft, ok := ecommercePlanningBatchable(input); ok {
 			result, taskErr = runEcommercePlanningBatches(ctx, input, draft)
+		} else if draft, ok := ecommerceReferencePlanningBatchable(input); ok {
+			result, taskErr = runEcommerceReferencePlanningBatches(ctx, input, draft)
+		} else if draft, ok := ecommerceFreeDetailPlanningBatchable(input); ok {
+			result, taskErr = runEcommerceFreeDetailPlanningBatches(ctx, input, draft)
 		} else {
 			result, taskErr = runTextTask(ctx, input)
+		}
+		if taskErr != nil && stringValue(input.Metadata["source"]) == "ecommerce-agent" && stringValue(input.Metadata["stage"]) == ecommercePackageRecognitionStage && ctx.Err() == nil {
+			if recovered, recErr := s.retryEcommerceRecognition(ctx, userID, input, taskErr); recErr == nil {
+				result, taskErr = recovered, nil
+			}
+		} else if taskErr != nil && stringValue(input.Metadata["source"]) == "ecommerce-agent" && stringValue(input.Metadata["stage"]) == "planning" && ctx.Err() == nil && strings.Contains(taskErr.Error(), "没有返回内容") {
+			retryInput := input
+			retryInput.TextOptions.ThinkingLevel = ThinkingLevelOff
+			retryInput.StreamText, retryInput.OnTextDelta, retryInput.OnReasoningDelta = false, nil, nil
+			if retryRes, retryErr := runTextTask(ctx, retryInput); retryErr == nil {
+				result, taskErr = retryRes, nil
+			}
 		}
 		if taskErr == nil {
 			taskErr = s.validateEcommerceWorkbenchText(ctx, userID, input, result)
@@ -347,6 +363,7 @@ type providerMediaHydrationPolicy struct {
 	imageOnly              bool
 	fitVideoReferenceImage bool
 	maxBytes               int64
+	shrinkMaxEdge          int
 }
 
 func providerMediaHydrationPolicyFor(ctx context.Context, input canvasGenerationInput) providerMediaHydrationPolicy {

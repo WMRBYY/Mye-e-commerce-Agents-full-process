@@ -1,6 +1,7 @@
 package app
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -121,108 +122,113 @@ func (s *Service) materializeVideoReplicationReferenceSheets(userID string, refs
 		}
 		ids := videoReplicationReferenceSources(ref, "ResourceIds")
 		identity := "video-replication-reference-sheet:v1:" + ref["category"] + ":" + strings.Join(ids, ",")
-		cached, cacheErr := s.resourceForUploadKey(userID, normalizedResourceUploadKey([]string{identity}))
-		if cacheErr != nil {
+		uploadKey := normalizedResourceUploadKey([]string{identity})
+		if cached, cacheErr := s.resourceForUploadKey(userID, uploadKey); cacheErr != nil {
 			return nil, cacheErr
-		}
-		if cached != nil {
-			if cached.Status != model.ResourceStatusReady {
-				return nil, resourceUploadInProgress()
-			}
+		} else if cached != nil && cached.Status == model.ResourceStatusReady {
 			copyRef["resourceId"] = cached.ID
 			continue
 		}
-		const tile = 1024
-		width, height := tile*2, tile*((len(ids)+1)/2)
-		sheet := image.NewRGBA(image.Rect(0, 0, width, height))
-		draw.Draw(sheet, sheet.Bounds(), image.NewUniform(color.White), image.Point{}, draw.Src)
-		for panel, id := range ids {
-			err := s.withVideoReplicationResourceFile(userID, id, videoReplicationMaxImageBytes, func(resource *model.Resource, path string) error {
-				if resource.Kind != "image" || resource.Status != model.ResourceStatusReady {
-					return BadAuthRequest("补充角度图不可用，请重新上传")
+		flightKey := "video-ref-sheet:" + userID + ":" + *uploadKey
+		val, err, _ := s.derivedResourceFlight.Do(flightKey, func() (any, error) {
+			if existing, lookupErr := s.resourceForUploadKey(userID, uploadKey); lookupErr != nil {
+				return nil, lookupErr
+			} else if existing != nil {
+				if existing.Status == model.ResourceStatusReady {
+					return existing, nil
 				}
-				f, err := os.Open(path)
-				if err != nil {
-					return err
+				if existing.Status == model.ResourceStatusPending {
+					waited, waitErr := s.waitForDerivedResource(userID, uploadKey)
+					if waitErr != nil {
+						return nil, waitErr
+					}
+					if waited != nil && waited.Status == model.ResourceStatusReady {
+						return waited, nil
+					}
 				}
-				defer f.Close()
-				config, _, err := image.DecodeConfig(f)
-				if err != nil || config.Width < 1 || config.Height < 1 || int64(config.Width)*int64(config.Height) > 100_000_000 {
-					return BadAuthRequest("补充角度图尺寸无效或过大")
-				}
-				if int64(config.Width)*int64(config.Height) > 24_000_000 {
-					// Keep common 48 MP uploads intact; decode only a bounded local
-					// derivative in the API process instead of allocating a 48 MP RGBA.
-					if err := f.Close(); err != nil {
-						return err
+			}
+			const tile = 1024
+			width, height := tile*2, tile*((len(ids)+1)/2)
+			sheet := image.NewRGBA(image.Rect(0, 0, width, height))
+			draw.Draw(sheet, sheet.Bounds(), image.NewUniform(color.White), image.Point{}, draw.Src)
+			for panel, id := range ids {
+				err := s.withVideoReplicationResourceFile(userID, id, videoReplicationMaxImageBytes, func(resource *model.Resource, path string) error {
+					if resource.Kind != "image" || resource.Status != model.ResourceStatusReady {
+						return BadAuthRequest("补充角度图不可用，请重新上传")
 					}
-					bin, err := renderFfmpegBinary()
-					if err != nil {
-						return err
-					}
-					ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-					defer cancel()
-					preview := filepath.Join(filepath.Dir(path), "reference-preview.jpg")
-					command := exec.CommandContext(ctx, bin, "-nostdin", "-loglevel", "error", "-threads", "1", "-i", path, "-vf", replicationFrameScale(2048), "-frames:v", "1", "-threads", "1", "-q:v", "2", "-y", preview)
-					if output, err := command.CombinedOutput(); err != nil {
-						return fmt.Errorf("角度图缩放失败：%s", clipText(strings.TrimSpace(string(output)), 200))
-					}
-					f, err = os.Open(preview)
+					f, err := os.Open(path)
 					if err != nil {
 						return err
 					}
 					defer f.Close()
-					config, _, err = image.DecodeConfig(f)
+					config, _, err := image.DecodeConfig(f)
+					if err != nil || config.Width < 1 || config.Height < 1 || int64(config.Width)*int64(config.Height) > 100_000_000 {
+						return BadAuthRequest("补充角度图尺寸无效或过大")
+					}
+					if int64(config.Width)*int64(config.Height) > 24_000_000 {
+						// Keep common 48 MP uploads intact; decode only a bounded local
+						// derivative in the API process instead of allocating a 48 MP RGBA.
+						if err := f.Close(); err != nil {
+							return err
+						}
+						bin, err := renderFfmpegBinary()
+						if err != nil {
+							return err
+						}
+						ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+						defer cancel()
+						preview := filepath.Join(filepath.Dir(path), "reference-preview.jpg")
+						command := exec.CommandContext(ctx, bin, "-nostdin", "-loglevel", "error", "-threads", "1", "-i", path, "-vf", replicationFrameScale(2048), "-frames:v", "1", "-threads", "1", "-q:v", "2", "-y", preview)
+						if output, err := command.CombinedOutput(); err != nil {
+							return fmt.Errorf("角度图缩放失败：%s", clipText(strings.TrimSpace(string(output)), 200))
+						}
+						f, err = os.Open(preview)
+						if err != nil {
+							return err
+						}
+						defer f.Close()
+						config, _, err = image.DecodeConfig(f)
+						if err != nil {
+							return err
+						}
+					}
+					if _, err := f.Seek(0, 0); err != nil {
+						return err
+					}
+					img, _, err := image.Decode(f)
 					if err != nil {
 						return err
 					}
-				}
-				if _, err := f.Seek(0, 0); err != nil {
-					return err
-				}
-				img, _, err := image.Decode(f)
-				if err != nil {
-					return err
-				}
-				w, h := config.Width, config.Height
-				if w > tile-32 || h > tile-64 {
-					if w*(tile-64) > h*(tile-32) {
-						h, w = h*(tile-32)/w, tile-32
-					} else {
-						w, h = w*(tile-64)/h, tile-64
+					w, h := config.Width, config.Height
+					if w > tile-32 || h > tile-64 {
+						if w*(tile-64) > h*(tile-32) {
+							h, w = h*(tile-32)/w, tile-32
+						} else {
+							w, h = w*(tile-64)/h, tile-64
+						}
 					}
+					x, y := panel%2*tile+(tile-w)/2, panel/2*tile+48+(tile-64-h)/2
+					xdraw.CatmullRom.Scale(sheet, image.Rect(x, y, x+max(w, 1), y+max(h, 1)), img, img.Bounds(), draw.Over, nil)
+					drawer := font.Drawer{Dst: sheet, Src: image.NewUniform(color.Black), Face: basicfont.Face7x13, Dot: fixed.P(panel%2*tile+20, panel/2*tile+28)}
+					drawer.DrawString(fmt.Sprintf("REFERENCE VIEW %d", panel+1))
+					return nil
+				})
+				if err != nil {
+					return nil, err
 				}
-				x, y := panel%2*tile+(tile-w)/2, panel/2*tile+48+(tile-64-h)/2
-				xdraw.CatmullRom.Scale(sheet, image.Rect(x, y, x+max(w, 1), y+max(h, 1)), img, img.Bounds(), draw.Over, nil)
-				drawer := font.Drawer{Dst: sheet, Src: image.NewUniform(color.Black), Face: basicfont.Face7x13, Dot: fixed.P(panel%2*tile+20, panel/2*tile+28)}
-				drawer.DrawString(fmt.Sprintf("REFERENCE VIEW %d", panel+1))
-				return nil
-			})
-			if err != nil {
+			}
+			var buf bytes.Buffer
+			if err := png.Encode(&buf, sheet); err != nil {
 				return nil, err
 			}
-		}
-		dir, err := os.MkdirTemp("", "yingce-reference-sheet-")
+			return s.storeDerivedResourceIdempotent(userID, uploadKey, "补充角度资料.png", "image/png", width, height, buf.Bytes())
+		})
 		if err != nil {
 			return nil, err
 		}
-		path := filepath.Join(dir, "reference-views.png")
-		f, err := os.Create(path)
-		if err == nil {
-			err = png.Encode(f, sheet)
-			closeErr := f.Close()
-			if err == nil {
-				err = closeErr
-			}
-		}
-		if err != nil {
-			os.RemoveAll(dir)
-			return nil, err
-		}
-		resource, err := s.saveVideoReplicationFile(userID, path, "补充角度资料.png", "image", width, height, 0, identity)
-		os.RemoveAll(dir)
-		if err != nil {
-			return nil, err
+		resource, _ := val.(*model.Resource)
+		if resource == nil {
+			return nil, BadAuthRequest("补充角度图生成失败")
 		}
 		copyRef["resourceId"] = resource.ID
 	}

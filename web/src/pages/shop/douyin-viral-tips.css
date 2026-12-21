@@ -1,0 +1,405 @@
+/* ==========================================================================
+   抖音近期爆款提示模块 — 高级黑曜石玻璃 / 瓷白双主题 + 棱镜发丝边 + 优雅字体
+   ========================================================================== */
+
+.douyin-viral-radar {
+    --dy-cyan: #25f4ee;
+    --dy-lime: #a3e635;
+    --dy-rose: #fe2c55;
+    --dy-surface: rgba(255, 255, 255, 0.88);
+    --dy-surface-2: rgba(244, 246, 250, 0.84);
+    --dy-border: rgba(15, 23, 42, 0.08);
+    --dy-border-strong: rgba(15, 23, 42, 0.14);
+    --dy-text: #111318;
+    --dy-muted: #525866;
+    --dy-shadow:
+        inset 0 1px 0 rgba(255, 255, 255, 0.9),
+        0 10px 28px -18px rgba(15, 23, 42, 0.22),
+        0 2px 6px -2px rgba(15, 23, 42, 0.06);
+
+    position: relative;
+    overflow: hidden;
+    margin-bottom: 16px;
+    padding: 12px 14px;
+    border-radius: 16px;
+    border: 1px solid var(--dy-border);
+    background:
+        radial-gradient(60% 140% at 6% 0%, rgba(37, 244, 238, 0.08), transparent 62%),
+        radial-gradient(50% 140% at 96% 0%, rgba(254, 44, 85, 0.07), transparent 60%),
+        var(--dy-surface);
+    backdrop-filter: blur(18px) saturate(145%);
+    -webkit-backdrop-filter: blur(18px) saturate(145%);
+    box-shadow: var(--dy-shadow);
+    color: var(--dy-text);
+}
+
+html.dark .douyin-viral-radar,
+html.dark .douyin-detail-viral-tip {
+    --dy-surface: rgba(18, 20, 24, 0.78);
+    --dy-surface-2: rgba(26, 29, 36, 0.78);
+    --dy-border: rgba(255, 255, 255, 0.09);
+    --dy-border-strong: rgba(255, 255, 255, 0.16);
+    --dy-text: #f3f5f8;
+    --dy-muted: #9aa3b2;
+    --dy-shadow:
+        inset 0 1px 0 rgba(255, 255, 255, 0.11),
+        0 18px 44px -22px rgba(0, 0, 0, 0.85),
+        0 4px 12px -4px rgba(0, 0, 0, 0.52);
+}
+
+.douyin-viral-radar::before,
+.douyin-detail-viral-tip::before {
+    content: "";
+    position: absolute;
+    inset: 0 0 auto 0;
+    height: 1.5px;
+    background: linear-gradient(90deg, transparent 0%, var(--dy-cyan) 18%, var(--dy-lime) 50%, var(--dy-rose) 82%, transparent 100%);
+    opacity: 0.78;
+    pointer-events: none;
+}
+
+.douyin-viral-radar-top {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px 14px;
+}
+
+.douyin-viral-radar-brand {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    flex-shrink: 0;
+}
+
+.douyin-viral-pulse {
+    position: relative;
+    display: inline-flex;
+    width: 8px;
+    height: 8px;
+    border-radius: 999px;
+    background: linear-gradient(135deg, var(--dy-cyan), var(--dy-rose));
+    box-shadow: 0 0 10px rgba(254, 44, 85, 0.55);
+}
+
+.douyin-viral-pulse::after {
+    content: "";
+    position: absolute;
+    inset: -3px;
+    border-radius: inherit;
+    border: 1px solid rgba(37, 244, 238, 0.65);
+    animation: dy-radar-ring 2.2s ease-out infinite;
+}
+
+@keyframes dy-radar-ring {
+    0% {
+        transform: scale(0.75);
+        opacity: 0.85;
+    }
+    100% {
+        transform: scale(1.9);
+        opacity: 0;
+    }
+}
+
+.douyin-viral-radar-title {
+    font-family: "Longying Serif", "Source Han Serif SC", "Noto Serif SC", "PingFang SC", serif;
+    font-size: 13.5px;
+    font-weight: 600;
+    letter-spacing: 0.03em;
+    color: var(--dy-text);
+    white-space: nowrap;
+}
+
+.douyin-viral-radar-tag {
+    padding: 2px 7px;
+    border-radius: 999px;
+    border: 1px solid rgba(254, 44, 85, 0.28);
+    background: linear-gradient(90deg, rgba(37, 244, 238, 0.1), rgba(254, 44, 85, 0.1));
+    color: var(--dy-text);
+    font-family: "JetBrains Mono Variable", "JetBrains Mono", ui-monospace, monospace;
+    font-size: 10px;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    white-space: nowrap;
+}
+
+.douyin-viral-pills {
+    display: flex;
+    flex: 1 1 280px;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+}
+
+.douyin-viral-pill {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: 28px;
+    padding: 0 11px;
+    border-radius: 999px;
+    border: 1px solid var(--dy-border);
+    background: var(--dy-surface-2);
+    color: var(--dy-muted);
+    font-size: 12px;
+    font-weight: 500;
+    white-space: nowrap;
+    cursor: pointer;
+    transition:
+        transform 180ms cubic-bezier(0.22, 1, 0.36, 1),
+        border-color 180ms ease,
+        background-color 180ms ease,
+        color 180ms ease,
+        box-shadow 180ms ease;
+}
+
+.douyin-viral-pill:hover {
+    transform: translateY(-1px);
+    border-color: var(--dy-border-strong);
+    color: var(--dy-text);
+}
+
+.douyin-viral-pill[aria-pressed="true"] {
+    border-color: rgba(163, 230, 53, 0.55);
+    background:
+        linear-gradient(120deg, rgba(37, 244, 238, 0.13), rgba(163, 230, 53, 0.15) 55%, rgba(254, 44, 85, 0.11));
+    color: var(--dy-text);
+    font-weight: 600;
+    box-shadow:
+        inset 0 1px 0 rgba(255, 255, 255, 0.18),
+        0 4px 14px -6px rgba(163, 230, 53, 0.4);
+}
+
+.douyin-viral-pill-metric {
+    padding: 1px 6px;
+    border-radius: 999px;
+    background: rgba(127, 127, 127, 0.12);
+    font-family: "JetBrains Mono Variable", "JetBrains Mono", ui-monospace, monospace;
+    font-size: 10px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    opacity: 0.9;
+}
+
+.douyin-viral-drawer {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px 16px;
+    margin-top: 10px;
+    padding: 10px 12px;
+    border-radius: 12px;
+    border: 1px solid var(--dy-border);
+    background: color-mix(in srgb, var(--dy-surface-2) 86%, transparent);
+}
+
+.douyin-viral-drawer-copy {
+    display: grid;
+    gap: 3px;
+    flex: 1 1 320px;
+    min-width: 0;
+}
+
+.douyin-viral-drawer-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+}
+
+.douyin-viral-drawer-head strong {
+    font-size: 12.5px;
+    font-weight: 600;
+    color: var(--dy-text);
+}
+
+.douyin-viral-drawer-cue {
+    font-family: "JetBrains Mono Variable", "JetBrains Mono", ui-monospace, monospace;
+    font-size: 10.5px;
+    color: var(--dy-muted);
+}
+
+.douyin-viral-drawer-copy p {
+    margin: 0;
+    font-size: 12px;
+    line-height: 1.55;
+    color: var(--dy-muted);
+}
+
+.douyin-viral-cta {
+    position: relative;
+    overflow: hidden;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
+    height: 30px;
+    padding: 0 13px;
+    border-radius: 999px;
+    border: 1px solid rgba(163, 230, 53, 0.52);
+    background: linear-gradient(125deg, #b8f14c, #8fe02a);
+    color: #0e1406;
+    font-size: 12px;
+    font-weight: 650;
+    cursor: pointer;
+    box-shadow:
+        inset 0 1px 0 rgba(255, 255, 255, 0.55),
+        0 6px 18px -8px rgba(163, 230, 53, 0.65);
+    transition:
+        transform 180ms cubic-bezier(0.22, 1, 0.36, 1),
+        box-shadow 180ms ease;
+}
+
+.douyin-viral-cta:hover {
+    transform: translateY(-1px);
+    box-shadow:
+        inset 0 1px 0 rgba(255, 255, 255, 0.7),
+        0 10px 22px -8px rgba(163, 230, 53, 0.78);
+}
+
+.douyin-viral-cta.is-subtle {
+    border-color: var(--dy-border-strong);
+    background: var(--dy-surface);
+    color: var(--dy-text);
+    box-shadow: none;
+}
+
+.douyin-viral-cta-group {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.douyin-viral-toggle {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 26px;
+    height: 26px;
+    border-radius: 999px;
+    border: 1px solid var(--dy-border);
+    background: transparent;
+    color: var(--dy-muted);
+    cursor: pointer;
+    transition: background-color 160ms ease, color 160ms ease;
+}
+
+.douyin-viral-toggle:hover {
+    background: rgba(127, 127, 127, 0.14);
+    color: var(--dy-text);
+}
+
+/* ==========================================================================
+   Detail Studio Compact Viral Tip Card
+   ========================================================================== */
+.douyin-detail-viral-tip {
+    --dy-cyan: #25f4ee;
+    --dy-lime: #a3e635;
+    --dy-rose: #fe2c55;
+    --dy-surface: rgba(255, 255, 255, 0.9);
+    --dy-surface-2: rgba(244, 246, 250, 0.85);
+    --dy-border: rgba(15, 23, 42, 0.08);
+    --dy-border-strong: rgba(15, 23, 42, 0.14);
+    --dy-text: #111318;
+    --dy-muted: #525866;
+    --dy-shadow:
+        inset 0 1px 0 rgba(255, 255, 255, 0.9),
+        0 10px 24px -18px rgba(15, 23, 42, 0.25);
+
+    position: relative;
+    overflow: hidden;
+    margin-top: 10px;
+    padding: 10px 12px;
+    border-radius: 14px;
+    border: 1px solid var(--dy-border);
+    background:
+        radial-gradient(70% 130% at 0% 0%, rgba(37, 244, 238, 0.075), transparent 58%),
+        radial-gradient(60% 130% at 100% 0%, rgba(254, 44, 85, 0.06), transparent 58%),
+        var(--dy-surface);
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+    box-shadow: var(--dy-shadow);
+    transition: border-color 220ms ease, box-shadow 220ms ease;
+}
+
+.douyin-detail-viral-tip[data-highlighted="true"] {
+    border-color: rgba(163, 230, 53, 0.34);
+    box-shadow:
+        inset 0 1px 0 rgba(255, 255, 255, 0.14),
+        0 14px 32px -18px rgba(0, 0, 0, 0.72),
+        0 0 0 1px rgba(37, 244, 238, 0.12);
+}
+
+.douyin-detail-viral-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+
+.douyin-detail-viral-body {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px 12px;
+    margin-top: 8px;
+}
+
+.douyin-detail-viral-pills {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+    margin-top: 8px;
+}
+
+.douyin-detail-viral-pill {
+    padding: 3px 9px;
+    border-radius: 999px;
+    border: 1px solid var(--dy-border);
+    background: var(--dy-surface-2);
+    color: var(--dy-muted);
+    font-size: 11px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: border-color 160ms ease, background-color 160ms ease, color 160ms ease;
+}
+
+.douyin-detail-viral-pill[aria-pressed="true"] {
+    border-color: rgba(163, 230, 53, 0.5);
+    background: rgba(163, 230, 53, 0.14);
+    color: var(--dy-text);
+    font-weight: 600;
+}
+
+.douyin-detail-viral-copy {
+    flex: 1 1 220px;
+    margin: 0;
+    color: var(--dy-muted);
+    font-size: 11.5px;
+    line-height: 1.5;
+}
+
+.douyin-detail-viral-copy strong {
+    color: var(--dy-text);
+    font-weight: 600;
+    margin-right: 4px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .douyin-viral-pulse::after,
+    .douyin-viral-pill,
+    .douyin-viral-cta {
+        animation: none !important;
+        transition: none !important;
+    }
+    .douyin-viral-pill:hover,
+    .douyin-viral-cta:hover {
+        transform: none;
+    }
+}

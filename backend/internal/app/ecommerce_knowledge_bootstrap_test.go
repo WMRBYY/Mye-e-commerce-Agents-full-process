@@ -2,8 +2,11 @@ package app
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -158,10 +161,21 @@ func TestEnsureBuiltinEcommerceKnowledgeImportVersioningAndRollback(t *testing.T
 	}
 
 	// 4. A newer shipped version upgrades pristine rows only.
+	verRe := regexp.MustCompile(`-v(\d+)-`)
+	bumpVersion := func(v string) string {
+		return verRe.ReplaceAllStringFunc(v, func(m string) string {
+			sub := verRe.FindStringSubmatch(m)
+			n, _ := strconv.Atoi(sub[1])
+			return fmt.Sprintf("-v%d-", n+1)
+		})
+	}
+	bumpedVersions := map[string]string{}
 	upgrade := shippedWith(t, func(entries []model.EcommerceKnowledgeEntry) []model.EcommerceKnowledgeEntry {
 		for _, id := range []string{rejected, edited, pristine} {
 			i := indexOfEntry(t, entries, id)
-			bumpEntry(&entries[i], strings.Replace(entries[i].Version, "-v1-", "-v2-", 1), "升级后的方法 "+id)
+			nextVersion := bumpVersion(entries[i].Version)
+			bumpedVersions[id] = nextVersion
+			bumpEntry(&entries[i], nextVersion, "升级后的方法 "+id)
 		}
 		added := entries[indexOfEntry(t, entries, pristine)]
 		added.ID, added.Title = "kb03-upgrade-added-entry", "升级新增的视觉方法"
@@ -182,13 +196,13 @@ func TestEnsureBuiltinEcommerceKnowledgeImportVersioningAndRollback(t *testing.T
 		}
 		return *entry
 	}
-	if got := load(pristine); !strings.Contains(got.ContentJSON, "升级后的方法") || !strings.Contains(got.Version, "-v2-") || got.ReviewStatus != "approved" {
+	if got := load(pristine); !strings.Contains(got.ContentJSON, "升级后的方法") || got.Version != bumpedVersions[pristine] || got.ReviewStatus != "approved" {
 		t.Fatalf("pristine entry not upgraded: %+v", got)
 	}
 	if got := load(rejected); !strings.Contains(got.ContentJSON, "升级后的方法") || got.ReviewStatus != "rejected" {
 		t.Fatalf("rejected entry lost its review status: %+v", got)
 	}
-	if got := load(edited); got.ContentJSON != `{"guidance":"管理员改写的标题方法"}` || strings.Contains(got.Version, "-v2-") {
+	if got := load(edited); got.ContentJSON != `{"guidance":"管理员改写的标题方法"}` || got.Version == bumpedVersions[edited] {
 		t.Fatalf("administrator edit was overwritten: %+v", got)
 	}
 	if source, _ := svc.repo.EcommerceKnowledgeSource("meiye-kb09"); source.Status != "disabled" {
@@ -199,7 +213,7 @@ func TestEnsureBuiltinEcommerceKnowledgeImportVersioningAndRollback(t *testing.T
 	if _, err := svc.EnsureBuiltinEcommerceKnowledge(); err != nil {
 		t.Fatal(err)
 	}
-	if got := load(pristine); !strings.Contains(got.Version, "-v2-") {
+	if got := load(pristine); got.Version != bumpedVersions[pristine] {
 		t.Fatalf("older shipped version downgraded the row: %s", got.Version)
 	}
 
@@ -207,7 +221,8 @@ func TestEnsureBuiltinEcommerceKnowledgeImportVersioningAndRollback(t *testing.T
 	before, _ := builtinRowCounts(t, db)
 	failing := shippedWith(t, func(entries []model.EcommerceKnowledgeEntry) []model.EcommerceKnowledgeEntry {
 		i := indexOfEntry(t, entries, pristine)
-		bumpEntry(&entries[i], strings.Replace(entries[i].Version, "-v1-", "-v3-", 1), "不应提交的第三版")
+		rolledVersion := bumpVersion(bumpedVersions[pristine])
+		bumpEntry(&entries[i], rolledVersion, "不应提交的第三版")
 		fresh := entries[i]
 		fresh.ID, fresh.Title = "kb03-rollback-probe", "回滚探针"
 		return append(entries, fresh)
@@ -228,7 +243,7 @@ func TestEnsureBuiltinEcommerceKnowledgeImportVersioningAndRollback(t *testing.T
 	if _, err := svc.repo.EcommerceKnowledgeEntryByID("kb03-rollback-probe"); err == nil {
 		t.Fatal("insert before the failure was committed")
 	}
-	if got := load(pristine); strings.Contains(got.ContentJSON, "第三版") || !strings.Contains(got.Version, "-v2-") {
+	if got := load(pristine); strings.Contains(got.ContentJSON, "第三版") || got.Version != bumpedVersions[pristine] {
 		t.Fatalf("update before the failure was committed: %+v", got)
 	}
 }

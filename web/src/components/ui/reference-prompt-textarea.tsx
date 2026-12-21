@@ -1,8 +1,8 @@
 import { forwardRef, type ComponentPropsWithoutRef } from "react";
 import { CanvasResourceMentionTextarea } from "@/components/canvas/canvas-resource-mention-textarea";
-import { resourceVariantUrl } from "@/services/api/resources";
+import { resourceFileUrl, resourceVariantUrl } from "@/services/api/resources";
 
-export type PromptReference = { resourceId: string; label: string; name?: string; kind?: "image" | "audio" };
+export type PromptReference = { resourceId: string; label: string; name?: string; kind?: "image" | "audio" | "video" };
 
 export function imagePromptReferences(items: ReadonlyArray<{ resourceId: string; name?: string }>, prefix = "图片"): PromptReference[] {
     return items.flatMap((item, index) => (item.resourceId ? [{ ...item, label: `${prefix}${index + 1}` }] : []));
@@ -27,6 +27,7 @@ export const ReferencePromptTextarea = forwardRef<HTMLTextAreaElement, Props>(fu
                 active: true,
                 mentionToken: `@${label}`,
                 previewUrl: kind === "image" ? resourceVariantUrl(resourceId, "thumbnail") : undefined,
+                mediaUrl: kind === "video" ? resourceFileUrl(resourceId) : undefined,
             }))}
         />
     );

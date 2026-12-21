@@ -46,7 +46,6 @@ test("image reference search filters incompatible canvas and asset media and sti
         await act(async () =>
             root.render(
                 <CanvasResourceMentionTextarea
-                    showUnconnectedReferences
                     value="保留的提示词"
                     references={references}
                     referenceTargetType={CanvasNodeType.Image}
@@ -143,7 +142,6 @@ test("添加素材直接展示未连接的画布视频，选择后建立引用",
         await act(async () =>
             root.render(
                 <CanvasResourceMentionTextarea
-                    showUnconnectedReferences
                     value="运镜"
                     references={[reference]}
                     actionsRef={actions}
@@ -185,7 +183,6 @@ test("异步素材选择期间继续输入时保留新正文，重复点击只�
     const render = (value: string) =>
         root.render(
             <CanvasResourceMentionTextarea
-                showUnconnectedReferences
                 value={value}
                 references={[reference]}
                 actionsRef={actions}
@@ -240,7 +237,6 @@ for (const action of ["关闭菜单", "关闭后移动光标", "重新打开菜�
             await act(async () =>
                 root.render(
                     <CanvasResourceMentionTextarea
-                        showUnconnectedReferences
                         value="前景远景"
                         references={[reference]}
                         actionsRef={actions}
@@ -295,7 +291,6 @@ test("关闭旧菜单后可重新异步选择素材，旧请求返回不影响�
         await act(async () =>
             root.render(
                 <CanvasResourceMentionTextarea
-                    showUnconnectedReferences
                     value="前景远景"
                     references={[reference]}
                     actionsRef={actions}

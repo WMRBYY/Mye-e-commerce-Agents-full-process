@@ -571,12 +571,118 @@ func (a manifestAdapter) parse(payload map[string]any, c PollContext) CreateResu
 	if status == StatusPending && (result.Text != "" || len(result.Images) > 0 || len(result.Videos) > 0 || len(result.Audios) > 0) {
 		status = StatusSucceeded
 	}
+	// 部分 NewAPI / 视频聚合网关在 status=SUCCEEDED 时将 MP4 下载地址放在 object / result / output / content.video_url 等字段
+	//（创建中 object 常为 "" 或 "video"）。仅在终态已确认为 StatusSucceeded、无独立下载端点且常规路径未取到视频时，
+	// 从候选网关字段提取严格合法的 http/https 媒体 URL，既避免 RUNNING 误判完成，也防止上游已完成却因字段名差异丢失结果。
+	if status == StatusSucceeded && len(result.Videos) == 0 && a.manifest.ResultOperation == nil &&
+		(response.Videos != nil || response.ResultKind == "video" || slices.Contains(a.manifest.Metadata.Categories, CapabilityVideo)) {
+		result.Videos = fallbackSucceededVideoReferences(payload, response.ResultEphemeral)
+	}
 	// 独立下载接口稍后提供媒体时，保留轮询中的实际时长和清晰度。
 	keepUsageForDownload := a.manifest.ResultOperation != nil && len(result.Usage) > 0
 	if result.Text == "" && result.Reasoning == "" && len(result.Images) == 0 && len(result.Videos) == 0 && len(result.Audios) == 0 && !keepUsageForDownload {
 		result = nil
 	}
 	return CreateResult{TaskID: id, Status: status, Result: result, Message: message, Stage: stage, QueueAhead: queueAhead}
+}
+
+var succeededVideoFallbackPaths = []string{
+	"object",
+	"data.object",
+	"data.data.object",
+	"content.video_url",
+	"content.url",
+	"data.content.video_url",
+	"data.content.url",
+	"output.video_url",
+	"output.content_url",
+	"output.result_url",
+	"data.output.video_url",
+	"data.output.url",
+	"video.url",
+	"video.video_url",
+	"data.video.url",
+	"data.video.video_url",
+	"download_url",
+	"data.download_url",
+	"file_url",
+	"data.file_url",
+	"media_url",
+	"data.media_url",
+	"result",
+	"data.result",
+	"data.data.result",
+	"output",
+	"data.output",
+	"video",
+	"data.video",
+}
+
+func isValidHTTPMediaURL(raw string) bool {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return false
+	}
+	parsed, err := url.Parse(trimmed)
+	if err != nil || parsed.Host == "" {
+		return false
+	}
+	return strings.EqualFold(parsed.Scheme, "https") || strings.EqualFold(parsed.Scheme, "http")
+}
+
+func fallbackSucceededVideoReferences(payload map[string]any, ephemeral bool) []MediaReference {
+	seen := map[string]bool{}
+	var refs []MediaReference
+	addURL := func(candidate string) {
+		trimmed := strings.TrimSpace(candidate)
+		if !isValidHTTPMediaURL(trimmed) || seen[trimmed] {
+			return
+		}
+		seen[trimmed] = true
+		refs = append(refs, MediaReference{URL: trimmed, Kind: "video", Ephemeral: ephemeral})
+	}
+	for _, p := range succeededVideoFallbackPaths {
+		switch val := pathValue(payload, p).(type) {
+		case string:
+			addURL(val)
+		case []any:
+			for _, item := range val {
+				if s, ok := item.(string); ok {
+					addURL(s)
+				} else if obj, ok := item.(map[string]any); ok {
+					for _, k := range []string{"content_url", "video_url", "videoUrl", "url", "output_url", "result_url", "download_url", "file_url", "media_url", "object", "result"} {
+						if s, ok := obj[k].(string); ok {
+							addURL(s)
+						}
+					}
+				}
+			}
+		}
+		if len(refs) > 0 {
+			return refs
+		}
+	}
+	if items, ok := payload["data"].([]any); ok {
+		for _, item := range items {
+			obj, ok := item.(map[string]any)
+			if !ok {
+				continue
+			}
+			for _, k := range []string{"object", "result", "download_url", "file_url", "media_url"} {
+				if s, ok := obj[k].(string); ok {
+					addURL(s)
+				}
+			}
+			if contentObj, ok := obj["content"].(map[string]any); ok {
+				for _, k := range []string{"video_url", "url"} {
+					if s, ok := contentObj[k].(string); ok {
+						addURL(s)
+					}
+				}
+			}
+		}
+	}
+	return refs
 }
 
 func validateManifestRequest(rules []ManifestValidation, env map[string]any) error {

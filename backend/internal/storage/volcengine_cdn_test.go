@@ -14,7 +14,7 @@ import (
 func testVolcengineCDNSetting(algorithm string) Settings {
 	return Settings{
 		Provider: "volcengine", Region: "cn-guangzhou", Endpoint: "https://tos-s3-cn-guangzhou.volces.com", Bucket: "meiyeai-assets",
-		CDNBaseURL: "https://cdn.example.invalid", AccessKeyID: "AK", AccessKeySecret: "SK",
+		CDNBaseURL: "https://cdn.meiyeai.cn", AccessKeyID: "AK", AccessKeySecret: "SK",
 		Delivery: DeliverySettings{CDNAuthMode: CDNAuthVolcengineA, CDNPrimaryKey: "abc123def456", CDNURLTTLSeconds: 300, CDNAuthAlgorithm: algorithm},
 	}
 }
@@ -62,7 +62,7 @@ func TestSignedVolcengineCDNAURLBindsPathAndWindow(t *testing.T) {
 		t.Fatal(err)
 	}
 	u, parts := parseVolcengineSign(t, raw, "sign")
-	if u.Host != "cdn.example.invalid" || u.Path != "/"+key || len(u.Query()) != 1 {
+	if u.Host != "cdn.meiyeai.cn" || u.Path != "/"+key || len(u.Query()) != 1 {
 		t.Fatalf("unexpected URL %s", raw)
 	}
 	if parts[0] != strconv.FormatInt(expires.Unix()-300, 10) {
@@ -113,7 +113,7 @@ func TestSignedVolcengineCDNAURLFailsClosed(t *testing.T) {
 		"missing CDN":     func(s *Settings) { s.CDNBaseURL = "" },
 		"bad algorithm":   func(s *Settings) { s.Delivery.CDNAuthAlgorithm = "sha1" },
 		"ttl over limit":  func(s *Settings) { s.Delivery.CDNURLTTLSeconds = 7200 },
-		"CDN with a path": func(s *Settings) { s.CDNBaseURL = "https://cdn.example.invalid/prefix" },
+		"CDN with a path": func(s *Settings) { s.CDNBaseURL = "https://cdn.meiyeai.cn/prefix" },
 	} {
 		setting := testVolcengineCDNSetting(VolcengineCDNAlgorithmSHA256)
 		mutate(&setting)
@@ -128,7 +128,7 @@ func TestSignedVolcengineCDNAURLFailsClosed(t *testing.T) {
 	if _, err := SignedVolcengineCDNAURL(setting, "a.png", time.Now().Add(301*time.Second)); err == nil {
 		t.Fatal("URL longer than the CDN validity window issued")
 	}
-	if _, err := SignCDNURL(Settings{Provider: "aliyun", CDNBaseURL: "https://cdn.example.invalid", Delivery: DeliverySettings{CDNAuthMode: CDNAuthVolcengineA, CDNPrimaryKey: "abc123def456"}}, "a.png", expires); err == nil {
+	if _, err := SignCDNURL(Settings{Provider: "aliyun", CDNBaseURL: "https://cdn.meiyeai.cn", Delivery: DeliverySettings{CDNAuthMode: CDNAuthVolcengineA, CDNPrimaryKey: "abc123def456"}}, "a.png", expires); err == nil {
 		t.Fatal("Volcengine CDN auth must not sign non-TOS objects")
 	}
 }

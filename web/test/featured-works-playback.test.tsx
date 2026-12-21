@@ -36,7 +36,7 @@ const entry = {
     title: "测试视频",
     description: "测试视频",
     image: "/cover.webp",
-    videoUrl: "https://media.goodcase-ai.relay.example.invalid/test.mp4",
+    videoUrl: "https://media.goodcase.ai/test.mp4",
     mode: "video",
     prompt: "测试",
 } as CreationInspiration;

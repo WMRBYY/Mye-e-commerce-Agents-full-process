@@ -1054,7 +1054,7 @@ func (s *Service) saveDramaTailFrame(userID string, resource *model.Resource, in
 	if err != nil {
 		return "", err
 	}
-	saved, err := s.UploadResourceFile(userID, "tail.png", info.Size(), "image", resource.Width, resource.Height, 0, image, "drama-tail:"+dramaTailSourceKey(resource.ID, contentDurationMs))
+	saved, err := s.UploadResourceFileSync(userID, "tail.png", info.Size(), "image", resource.Width, resource.Height, 0, image, "drama-tail:"+dramaTailSourceKey(resource.ID, contentDurationMs))
 	if err != nil {
 		return "", err
 	}

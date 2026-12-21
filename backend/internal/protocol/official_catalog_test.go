@@ -96,7 +96,7 @@ func TestOfficialAtlasCloudChatProfile(t *testing.T) {
 		t.Fatal(err)
 	}
 	provider := pkg.Manifest.Contributes.Providers[0]
-	if provider.ID != "atlascloud-chat" || provider.BaseURL != "https://api.atlascloud-ai.relay.example.invalid" || provider.Auth.Type != "bearer" {
+	if provider.ID != "atlascloud-chat" || provider.BaseURL != "https://api.atlascloud.ai" || provider.Auth.Type != "bearer" {
 		t.Fatalf("Atlas Cloud provider metadata = %#v", provider)
 	}
 
@@ -131,7 +131,7 @@ func TestOfficialCheaperInferenceChatProfile(t *testing.T) {
 		t.Fatal(err)
 	}
 	provider := pkg.Manifest.Contributes.Providers[0]
-	if provider.ID != "cheaperinference-chat" || provider.BaseURL != "https://api.cheaperinference-com.relay.example.invalid" || provider.Auth.Type != "bearer" {
+	if provider.ID != "cheaperinference-chat" || provider.BaseURL != "https://api.cheaperinference.com" || provider.Auth.Type != "bearer" {
 		t.Fatalf("Cheaper Inference provider metadata = %#v", provider)
 	}
 
@@ -166,7 +166,7 @@ func TestOfficialRuncrateChatProfile(t *testing.T) {
 		t.Fatal(err)
 	}
 	provider := pkg.Manifest.Contributes.Providers[0]
-	if provider.ID != "runcrate-chat" || provider.BaseURL != "https://api-runcrate-ai.relay.example.invalid" || provider.Auth.Type != "bearer" {
+	if provider.ID != "runcrate-chat" || provider.BaseURL != "https://api.runcrate.ai" || provider.Auth.Type != "bearer" {
 		t.Fatalf("Runcrate provider metadata = %#v", provider)
 	}
 
@@ -201,7 +201,7 @@ func TestOfficialUberLLMChatProfile(t *testing.T) {
 		t.Fatal(err)
 	}
 	provider := pkg.Manifest.Contributes.Providers[0]
-	if provider.ID != "uberllm-chat" || provider.BaseURL != "https://api.uberllm-dev.relay.example.invalid" || provider.Auth.Type != "bearer" {
+	if provider.ID != "uberllm-chat" || provider.BaseURL != "https://api.uberllm.dev" || provider.Auth.Type != "bearer" {
 		t.Fatalf("UberLLM provider metadata = %#v", provider)
 	}
 
@@ -271,7 +271,7 @@ func TestOfficialWorldRouterChatProfile(t *testing.T) {
 		t.Fatal(err)
 	}
 	provider := pkg.Manifest.Contributes.Providers[0]
-	if provider.ID != "worldrouter-chat" || provider.BaseURL != "https://inference-api-worldrouter-ai.relay.example.invalid" || provider.Auth.Type != "bearer" {
+	if provider.ID != "worldrouter-chat" || provider.BaseURL != "https://inference-api.worldrouter.ai" || provider.Auth.Type != "bearer" {
 		t.Fatalf("WorldRouter provider metadata = %#v", provider)
 	}
 

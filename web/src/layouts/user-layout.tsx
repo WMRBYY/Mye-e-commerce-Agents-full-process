@@ -12,7 +12,7 @@ import { workspaceAgentPage } from "@/lib/agent-page-context";
 import { useGlobalAgentStore } from "@/stores/use-global-agent-store";
 import { useUserStore } from "@/stores/use-user-store";
 import { YoruWidget } from "@/components/layout/yoru-widget";
-import { modeFromPath, useWorkspaceModeStore } from "@/stores/use-workspace-mode-store";
+import { isFrontendReturnPath, modeFromPath, useWorkspaceModeStore } from "@/stores/use-workspace-mode-store";
 import { TeamInvitationCenter } from "@/components/layout/team-invitation-center";
 import { TeamSpaceDirectoryHost } from "@/components/layout/team-space-directory";
 import { AgentPageActivity } from "@/components/layout/agent-page-activity";
@@ -44,13 +44,18 @@ function CanvasAgentLoadingLauncher() {
 }
 
 export default function UserLayout({ children }: { children: ReactNode }) {
-    const { pathname, search, state: routeState } = useLocation();
+    const { pathname, search, hash, state: routeState } = useLocation();
     const adminWorkspace = pathname === "/admin" || pathname.startsWith("/admin/");
     const teamWorkspace = pathname.startsWith("/teams/");
     const spatialWorkbench = isSpatialWorkbenchPath(pathname);
     const canvasEditor = /^\/(?:shop\/)?canvas\/[^/]+(?:\/|$)/.test(workspacePagePath(pathname));
     const storedMode = useWorkspaceModeStore((state) => state.mode);
     const ecommerceMode = !adminWorkspace && (modeFromPath(pathname) || storedMode) === "ecommerce";
+    useEffect(() => {
+        if (adminWorkspace || !isFrontendReturnPath(pathname)) return;
+        const effectiveMode = modeFromPath(pathname) || storedMode;
+        useWorkspaceModeStore.getState().rememberFrontendRoute(`${pathname}${search}${hash}`, effectiveMode);
+    }, [adminWorkspace, pathname, search, hash, storedMode]);
     const productWorkspace = !adminWorkspace && !canvasEditor;
     const userId = useUserStore((state) => state.user?.id);
     const admin = useUserStore((state) => state.user?.role === "admin");

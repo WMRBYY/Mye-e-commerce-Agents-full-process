@@ -1,7 +1,7 @@
 // 素材库的批量操作条、空态、筛选组、详情抽屉与图片放大。
 
 import { Button, Drawer, Tag } from "antd";
-import { Box, CheckCheck, Clapperboard, Copy, Download, FileText, FileUp, Link2, Maximize2, Mic, Plus, RotateCcw, ShieldCheck, Trash2, ZoomIn, ZoomOut, type LucideIcon } from "lucide-react";
+import { Box, CheckCheck, Clapperboard, Copy, Download, FileText, FileUp, Link2, Maximize2, Megaphone, Mic, Plus, RotateCcw, ShieldCheck, Trash2, ZoomIn, ZoomOut, type LucideIcon } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { AudioPlayButton, CharacterAssetCover } from "@/components/assets/asset-rich-cover";
 import { CachedResourceImage } from "@/components/cached-resource-image";
@@ -24,6 +24,7 @@ import { assetDownloadLabel, assetKindLabel, assetProjectLabel, assetSizeLabel, 
 
 export function AssetsBatchBar({
     count,
+    videoCount = 0,
     isTrash = false,
     allSelected,
     busy = false,
@@ -31,12 +32,14 @@ export function AssetsBatchBar({
     onSelectAll,
     onClear,
     onExport,
+    onPublishMarketing,
     onRestore,
     onArchive,
     onShareTeam,
     onDelete,
 }: {
     count: number;
+    videoCount?: number;
     isTrash?: boolean;
     allSelected: boolean;
     busy?: boolean;
@@ -44,6 +47,7 @@ export function AssetsBatchBar({
     onSelectAll: () => void;
     onClear: () => void;
     onExport: () => void;
+    onPublishMarketing?: () => void;
     onRestore?: () => void;
     onArchive?: () => void;
     onShareTeam?: () => void;
@@ -72,6 +76,11 @@ export function AssetsBatchBar({
                     </>
                 ) : (
                     <>
+                        {onPublishMarketing ? (
+                            <Button size="small" type="primary" disabled={!videoCount || busy} icon={<Megaphone className="size-3.5" />} onClick={onPublishMarketing}>
+                                多平台发布{videoCount > 0 ? ` (${videoCount})` : ""}
+                            </Button>
+                        ) : null}
                         {onShareTeam ? (
                             <Button size="small" disabled={!count || busy} onClick={onShareTeam}>
                                 共享到团队
@@ -261,12 +270,14 @@ export function AssetDrawer({
     onClose,
     onCopy,
     onDownload,
+    onPublishMarketing,
     ark,
 }: {
     asset: LibraryAsset | null;
     onClose: () => void;
     onCopy: (asset: LibraryAsset) => void;
     onDownload: (asset: LibraryAsset) => void;
+    onPublishMarketing?: (asset: LibraryAsset) => void;
     /** 方舟素材库已开放时传入：认证进度与提交、管理入口。 */
     ark?: { progress?: ArkLibraryProgress; onCertify: (asset: Extract<LibraryAsset, { kind: "image" }>) => void; onManage: () => void };
 }) {
@@ -355,6 +366,11 @@ export function AssetDrawer({
                         </div>
                     ) : null}
                     <div className="asset-archive-actions">
+                        {asset.kind === "video" && onPublishMarketing ? (
+                            <Button icon={<Megaphone className="size-4" />} onClick={() => onPublishMarketing(asset)}>
+                                多平台发布
+                            </Button>
+                        ) : null}
                         {asset.kind === "text" ? (
                             <Button type="primary" icon={<Copy className="size-4" />} onClick={() => onCopy(asset)}>
                                 复制文本

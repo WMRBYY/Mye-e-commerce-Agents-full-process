@@ -54,18 +54,25 @@ func normalizeViralCreativeBrief(brief *ViralCreativeBrief) {
 	}
 	value := strings.ToLower(strings.TrimSpace(brief.Medium))
 	switch value {
-	case "live-action", "live action", "liveaction", "live_action", "真人", "真人实拍", "真人实拍风格", "实拍", "写实", "写实风格", "写实摄影", "真人摄影", "真实摄影", "真实拍摄", "realistic", "realistic style", "photorealistic":
+	case "live-action", "live action", "liveaction", "live_action", "真人", "真人实拍", "真人实拍风格", "实拍", "写实", "写实风格", "写实摄影", "真人摄影", "真实摄影", "真实拍摄", "手机实拍", "生活实拍", "日常实拍", "商业实拍", "realistic", "realistic style", "photorealistic":
 		brief.Medium = "live-action"
-	case "animation-2d", "animation 2d", "animation_2d", "2d", "2d animation", "2d 动画", "二维", "二维动画", "二维动漫", "二维卡通":
+	case "animation-2d", "animation 2d", "animation_2d", "2d", "2d animation", "2d 动画", "2d手绘", "二维", "二维动画", "二维动漫", "二维卡通", "二维手绘", "手绘动画", "mg动画", "动漫":
 		brief.Medium = "animation-2d"
-	case "animation-3d", "animation 3d", "animation_3d", "3d", "3d animation", "3d 动画", "三维", "三维动画", "三维动漫":
+	case "animation-3d", "animation 3d", "animation_3d", "3d", "3d animation", "3d 动画", "3d cg", "3d渲染", "三维", "三维动画", "三维动漫", "三维渲染", "三维cg", "cg动画", "cgi动画":
 		brief.Medium = "animation-3d"
 	case "stop-motion", "stop motion", "stopmotion", "stop_motion", "定格", "定格动画", "定格摄影", "停格动画", "黏土动画", "粘土动画":
 		brief.Medium = "stop-motion"
-	case "mixed", "mixed media", "mixed-media", "mixed_media", "混合", "混合媒介", "混合媒体":
+	case "mixed", "mixed media", "mixed-media", "mixed_media", "混合", "混合媒介", "混合媒体", "实拍+cg", "真人实拍+cg", "实拍+特效", "真人实拍+特效", "实拍+科幻", "真人实拍+科幻", "实拍结合科幻特效", "真人实拍+科幻全息", "电影级写实科幻", "实拍+动画", "真人实拍+动画", "实拍+全息", "真人实拍+全息", "真人+全息", "实拍结合全息", "生活实拍结合全息", "实拍结合cg", "实拍结合动画", "live-action + cgi", "live-action+cgi", "live-action + animation", "live-action/mixed", "live-action + 3d", "cgi+live-action":
 		brief.Medium = "mixed"
 	case "", "unknown", "未知", "不确定", "无法判断", "无法确认":
 		brief.Medium = "unknown"
+	default:
+		// Normalize composite natural-language descriptions without rewriting bare unknown labels (e.g. "watercolor").
+		hasReal := strings.Contains(value, "实拍") || strings.Contains(value, "真人") || strings.Contains(value, "写实")
+		hasSciFiFX := strings.Contains(value, "科幻") || strings.Contains(value, "全息") || strings.Contains(value, "特效") || strings.Contains(value, "cgi") || strings.Contains(value, "微缩") || strings.Contains(value, "混合")
+		if hasReal && hasSciFiFX {
+			brief.Medium = "mixed"
+		}
 	}
 }
 
@@ -138,12 +145,69 @@ func viralCreativeText(brief *ViralCreativeBrief) string {
 	if brief == nil {
 		return ""
 	}
-	// Evidence is kept in the planning/review contract; generation needs compact
-	// directions, not a second copy of the source video timeline.
-	copy := *brief
-	copy.Evidence = nil
-	raw, _ := json.Marshal(copy)
-	return "\n【全片创作方向，各段均继承】" + string(raw) + "\n仅执行已确定的画面；参考中的品牌与人物身份不移入新片。"
+	// Emit clean structured Chinese prose instead of raw JSON so video models do
+	// not leak schema keys/null values into generation behavior. Evidence stays in
+	// the planning/review contract.
+	var parts []string
+	add := func(label, value string) {
+		if v := strings.TrimSpace(value); v != "" {
+			parts = append(parts, label+"："+v)
+		}
+	}
+	addList := func(label string, values []string) {
+		var clean []string
+		for _, raw := range values {
+			if v := strings.TrimSpace(raw); v != "" {
+				clean = append(clean, v)
+			}
+		}
+		if len(clean) > 0 {
+			parts = append(parts, label+"："+strings.Join(clean, "；"))
+		}
+	}
+	add("题材", brief.Genre)
+	add("年代", brief.Era)
+	add("世界观", brief.World)
+	add("媒介", brief.Medium)
+	add("视觉风格", brief.VisualStyle)
+	add("美术指导", brief.ArtDirection)
+	add("人物", brief.Characters)
+	add("表演", brief.Performance)
+	add("声音", brief.Sound)
+	addList("保留要点", brief.Preserve)
+	addList("可调要点", brief.Adapt)
+	if len(parts) == 0 {
+		return ""
+	}
+	return "\n【全片创作方向，各段均继承】" + strings.Join(parts, "；") + "。\n仅执行已确定的画面；参考中的品牌与人物身份不移入新片。"
+}
+
+// viralCreativeTextForExecution keeps only art/era/medium style direction when
+// a confirmed Studio Story owns the characters, opening hook, and plot beats.
+func viralCreativeTextForExecution(brief *ViralCreativeBrief, inputs *ViralScriptInputs) string {
+	if brief == nil {
+		return ""
+	}
+	if inputs != nil && strings.TrimSpace(inputs.StudioStoryID) != "" {
+		var parts []string
+		if strings.TrimSpace(brief.Genre) != "" {
+			parts = append(parts, "题材："+brief.Genre)
+		}
+		if strings.TrimSpace(brief.Era) != "" {
+			parts = append(parts, "年代："+brief.Era)
+		}
+		if strings.TrimSpace(brief.Medium) != "" && brief.Medium != "unknown" {
+			parts = append(parts, "媒介："+brief.Medium)
+		}
+		if strings.TrimSpace(brief.VisualStyle) != "" {
+			parts = append(parts, "质感："+brief.VisualStyle)
+		}
+		if len(parts) == 0 {
+			return ""
+		}
+		return "\n【全片视觉基调】" + strings.Join(parts, "；") + "。场景陈设、人物与出场时序严格以本段逐镜分镜为准，严禁继承参考素材原拍摄背景。"
+	}
+	return viralCreativeText(brief)
 }
 
 func viralCreativeMatches(a, b *ViralCreativeBrief) bool {
@@ -165,7 +229,7 @@ func viralCreativeReady(brief *ViralCreativeBrief, resolution string) error {
 
 func viralCreativeRecognitionPrompt(options *ViralPlanOptions, reference *ViralCreativeBrief) string {
 	raw, _ := json.Marshal(map[string]any{"reference": reference, "userDirection": options.CreativeBrief, "userBrief": options.Supplement, "dramaStyle": options.DramaStyle, "videoStyle": options.VideoStyle})
-	prompt := "\n在根对象同时输出 " + viralCreativeSchema + "。这是新片的创作方向。" + viralCreativeRule + "\n已分析的参考与用户要求：" + string(raw) + "\n没有参考时 evidence 留空；有参考时只能沿用提供的证据，不编造时间段。历史写实题材与明确现代商品冲突时说明冲突；用户已明确戏中戏、现代拍摄现场或幻想设定时按该设定执行。"
+	prompt := "\n在根对象同时输出 " + viralCreativeSchema + "。这是新片的创作方向。" + viralCreativeRule + "\n已分析的参考与用户要求：" + string(raw) + "\n注意：creativeBrief.medium 必须且只能填写以下 6 个英文枚举值之一：\"live-action\"、\"animation-2d\"、\"animation-3d\"、\"stop-motion\"、\"mixed\"、\"unknown\"（真人实拍叠加全息投影、科幻扫描光、CG特效或动画示意一律填 \"mixed\"；纯真人/宠物/实物实拍填 \"live-action\"；禁止输出中文或自定义组合词）。没有参考视频时 evidence 必须为空数组 []；有参考时只能沿用提供的证据，不编造时间段。历史写实题材与明确现代商品冲突时说明冲突；用户已明确戏中戏、现代拍摄现场或幻想设定时按该设定执行。"
 	if options.Mode == "studio" {
 		prompt += `
 在根对象同时输出 "suggestedConflictResolution"（字符串）。有 conflicts 时，结合上传的商品、人物素材、参考片及用户明确要求，给出一条可直接用于写脚本的处理方案，说明保留与调整的内容。方案必须与新片的题材、年代和画面媒介一致，覆盖列出的冲突，优先保留用户明确指定的设定。涉及武侠、古风、科幻、末日、修仙、抽象、短剧或反转题材时，把商品自然融入剧情转折或破局节点，不要默认在开场第 1 秒就静态展示商品。直接给方案，不复述冲突、不要求用户选择、不凭空加入穿越等剧情。最多 450 字。没有冲突时返回空字符串。`
@@ -177,5 +241,29 @@ func viralCreativeSegmentAlignment(script ViralScript, start, end int) string {
 	if len(script.Alignment) == 0 {
 		return ""
 	}
-	return fmt.Sprintf("\n【参考继承】本段 %d–%d 秒只执行本段镜头，以下对应表用于核对时代、画风和镜头语言，不重演其他时间段：%s", start, end, strings.Join(script.Alignment, "；"))
+	segIdx := 1
+	if len(script.SegmentSeconds) > 0 {
+		cursor := 0
+		for i, dur := range script.SegmentSeconds {
+			if start < cursor+dur {
+				segIdx = i + 1
+				break
+			}
+			cursor += dur
+		}
+	}
+	var kept []string
+	for _, raw := range script.Alignment {
+		formatted := formatAlignmentEntry(raw)
+		if formatted == "" {
+			continue
+		}
+		if alignmentMatchesSegment(formatted, segIdx, start, end) {
+			kept = append(kept, formatted)
+		}
+	}
+	if len(kept) == 0 {
+		return ""
+	}
+	return fmt.Sprintf("\n【本段参考手法】%d–%d 秒仅执行本段镜头，不重演其他时间段：%s", start, end, strings.Join(kept, "；"))
 }

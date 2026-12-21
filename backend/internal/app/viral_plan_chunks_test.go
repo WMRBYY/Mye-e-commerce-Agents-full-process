@@ -525,7 +525,7 @@ func TestViralScriptChunks47sStudioFlowRecoversNestedSegmentsAndRejectsEmpty(t *
 				system, prompt, stream, _ := viralChunkRequest(t, r)
 				if strings.Contains(system, "【阶段：全片结构规划】") {
 					attempt := structures.Add(1)
-					if !strings.Contains(system, "各段时长依次为 [15 15 13 4] 秒") || !strings.Contains(system, "结束秒数依次为 [15 30 43 47]") || !strings.Contains(system, "【遵循已确认剧情与产品出场时段】") || !strings.Contains(system, "严禁无视产品最佳出场时段而把商品（@图片1）提前塞进 0–3 秒首镜") || !strings.Contains(system, "本次无需输出 narrative") {
+					if !strings.Contains(system, "各段时长依次为 [15 15 13 4] 秒") || !strings.Contains(system, "结束秒数依次为 [15 30 43 47]") || !strings.Contains(system, "【遵循已确认剧情、首镜锁定与精细分镜】") || !strings.Contains(system, "若商品计划延后出场，在首个标明 @图片1 的镜头之前，前段镜头 visual 严禁提及商品名称") || !strings.Contains(system, "本次无需输出 narrative") {
 						t.Errorf("unexpected studio structure system prompt: %s", system)
 					}
 					payload := map[string]any{}

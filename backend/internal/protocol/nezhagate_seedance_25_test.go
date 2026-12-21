@@ -47,8 +47,8 @@ func TestNezhaSeedance25CreatePollAndResult(t *testing.T) {
 	if err != nil || poll.Path != "/v1/videos/jobs/img_25" {
 		t.Fatalf("poll = %#v, err = %v", poll, err)
 	}
-	completed, err := adapter.ParsePoll(context.Background(), PollContext{TaskID: "img_25"}, []byte(`{"id":"img_25","status":"succeeded","data":[{"url":"https://img.nezhagate-com.relay.example.invalid/i/video.mp4"}]}`))
-	if err != nil || completed.Status != StatusSucceeded || completed.Result == nil || len(completed.Result.Videos) != 1 || completed.Result.Videos[0].URL != "https://img.nezhagate-com.relay.example.invalid/i/video.mp4" {
+	completed, err := adapter.ParsePoll(context.Background(), PollContext{TaskID: "img_25"}, []byte(`{"id":"img_25","status":"succeeded","data":[{"url":"https://img.nezhagate.com/i/video.mp4"}]}`))
+	if err != nil || completed.Status != StatusSucceeded || completed.Result == nil || len(completed.Result.Videos) != 1 || completed.Result.Videos[0].URL != "https://img.nezhagate.com/i/video.mp4" {
 		t.Fatalf("completed = %#v, err = %v", completed, err)
 	}
 }
@@ -66,21 +66,12 @@ func TestNezhaSeedance25RejectsUnsupportedInputs(t *testing.T) {
 		func(r *GenerationRequest) { r.AspectRatio = "21:9" },
 		func(r *GenerationRequest) { r.Images = make([]MediaReference, 31) },
 		func(r *GenerationRequest) { r.Videos = make([]MediaReference, 11) },
-		func(r *GenerationRequest) {
-			r.Videos = []MediaReference{{URL: "https://example.com/a.mp4", Metadata: map[string]any{"bytes": 40 * 1024 * 1024}}, {URL: "https://example.com/b.mp4", Metadata: map[string]any{"bytes": 40 * 1024 * 1024}}, {URL: "https://example.com/c.mp4", Metadata: map[string]any{"bytes": 40 * 1024 * 1024}}}
-		},
-		func(r *GenerationRequest) {
-			r.Videos = []MediaReference{{URL: "https://example.com/a.mp4", Metadata: map[string]any{"durationMs": 20000}}, {URL: "https://example.com/b.mp4", Metadata: map[string]any{"durationMs": 20000}}}
-		},
+		func(r *GenerationRequest) { r.Videos = []MediaReference{{URL: "https://example.com/a.mp4", Metadata: map[string]any{"bytes": 40 * 1024 * 1024}}, {URL: "https://example.com/b.mp4", Metadata: map[string]any{"bytes": 40 * 1024 * 1024}}, {URL: "https://example.com/c.mp4", Metadata: map[string]any{"bytes": 40 * 1024 * 1024}}} },
+		func(r *GenerationRequest) { r.Videos = []MediaReference{{URL: "https://example.com/a.mp4", Metadata: map[string]any{"durationMs": 20000}}, {URL: "https://example.com/b.mp4", Metadata: map[string]any{"durationMs": 20000}}} },
 		func(r *GenerationRequest) { r.Audios = make([]MediaReference, 11) },
 		func(r *GenerationRequest) { r.Audios = []MediaReference{{URL: "https://example.com/voice.mp3"}} },
-		func(r *GenerationRequest) {
-			r.Images = []MediaReference{{URL: "https://example.com/image.png"}}
-			r.Audios = []MediaReference{{DataURL: "data:audio/mp3;base64,AAAA"}}
-		},
-		func(r *GenerationRequest) {
-			r.Images = []MediaReference{{URL: "https://example.com/first.png", Role: "first_frame"}}
-		},
+		func(r *GenerationRequest) { r.Images = []MediaReference{{URL: "https://example.com/image.png"}}; r.Audios = []MediaReference{{DataURL: "data:audio/mp3;base64,AAAA"}} },
+		func(r *GenerationRequest) { r.Images = []MediaReference{{URL: "https://example.com/first.png", Role: "first_frame"}} },
 		func(r *GenerationRequest) { r.Output.Count = 2 },
 	} {
 		request := base

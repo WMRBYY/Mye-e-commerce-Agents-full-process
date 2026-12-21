@@ -156,6 +156,9 @@ func replicationMaterialBindingsFor(a *VideoReplicationAnalysis, refs []map[stri
 			evidence := materialEvidence(p.Profile)
 			if p.Category == model.VideoReplicationAssetProductImage && seen != "packaging" && seen != "card" && seen != "mixed" {
 				role = "商品外观和部件，摆放角度逐镜服从原片"
+				if len(ids) == 1 && replicationMultiViewSingleImage(p.Profile) {
+					role = "同一单件商品的多角度视图资料，随翻转取对应正侧背腹面，只生成原片对应数量的单件立体实物，禁止并排画出多视图"
+				}
 				evidence = replicationProductAppearance(evidence)
 				if evidence == "" {
 					evidence = "以图中商品本体为准"

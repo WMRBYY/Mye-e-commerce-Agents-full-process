@@ -414,9 +414,260 @@
     font-size: var(--fs-caption);
 }
 
+.sap-reference-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+}
+
+.sap-reference-status {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--ms-text);
+    font-size: var(--fs-caption);
+    font-weight: 600;
+    letter-spacing: 0.01em;
+}
+
+/* 高级毛玻璃比例选择器（触发器 + 悬浮光感 + 弹性下拉菜单） */
+.sap-ratio-picker-trigger {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 36px;
+    padding: 0 12px;
+    border: 1px solid color-mix(in srgb, var(--ms-border) 82%, rgba(255, 255, 255, 0.22));
+    border-radius: 999px;
+    background: linear-gradient(180deg, rgba(255, 255, 255, 0.075), rgba(255, 255, 255, 0.025)), color-mix(in srgb, var(--ms-surface) 88%, #0c0e10);
+    box-shadow:
+        inset 0 1px 0 rgba(255, 255, 255, 0.16),
+        0 6px 18px -10px rgba(0, 0, 0, 0.65);
+    backdrop-filter: blur(14px) saturate(140%);
+    -webkit-backdrop-filter: blur(14px) saturate(140%);
+    color: var(--ms-text);
+    cursor: pointer;
+    overflow: hidden;
+    white-space: nowrap;
+    transition:
+        border-color 220ms cubic-bezier(0.22, 1, 0.36, 1),
+        box-shadow 220ms cubic-bezier(0.22, 1, 0.36, 1),
+        background-color 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.sap-ratio-picker-sheen {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    background: linear-gradient(110deg, transparent 22%, rgba(255, 255, 255, 0.14) 50%, transparent 78%);
+    transform: translateX(-115%);
+    transition: transform 620ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.sap-ratio-picker-trigger:hover .sap-ratio-picker-sheen,
+.sap-ratio-picker-trigger[data-open] .sap-ratio-picker-sheen {
+    transform: translateX(115%);
+}
+
+.sap-ratio-picker-trigger:hover,
+.sap-ratio-picker-trigger[data-open] {
+    border-color: color-mix(in srgb, var(--ms-accent) 68%, rgba(255, 255, 255, 0.25));
+    box-shadow:
+        inset 0 1px 0 rgba(255, 255, 255, 0.22),
+        0 10px 26px -10px rgba(0, 0, 0, 0.72),
+        0 0 0 3px color-mix(in srgb, var(--ms-accent) 16%, transparent);
+}
+
+.sap-ratio-picker-trigger:focus-visible {
+    outline: 2px solid var(--ms-accent);
+    outline-offset: 2px;
+}
+
+.sap-ratio-picker-caption {
+    color: var(--ms-muted);
+    font-size: 11px;
+    font-weight: 500;
+}
+
+.sap-ratio-picker-frame {
+    flex: none;
+    display: inline-block;
+    border: 1.5px solid var(--ms-accent);
+    border-radius: 3px;
+    background: color-mix(in srgb, var(--ms-accent) 14%, transparent);
+    box-shadow: 0 0 10px color-mix(in srgb, var(--ms-accent) 28%, transparent);
+}
+
+.sap-ratio-picker-value {
+    color: var(--ms-text);
+    font-size: 13px;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    letter-spacing: 0.01em;
+}
+
+.sap-ratio-picker-tag {
+    padding: 2px 7px;
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--ms-accent) 14%, transparent);
+    color: var(--ms-accent-text);
+    font-size: 10px;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+}
+
+.sap-ratio-picker-chevron {
+    display: inline-flex;
+    color: var(--ms-text-2);
+}
+
+.sap-ratio-picker-menu {
+    position: fixed;
+    z-index: 1200;
+    padding: 8px;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    border-radius: 16px;
+    background:
+        linear-gradient(180deg, rgba(255, 255, 255, 0.07), rgba(255, 255, 255, 0.015)),
+        rgba(20, 22, 24, 0.92);
+    box-shadow:
+        inset 0 1px 0 rgba(255, 255, 255, 0.18),
+        0 24px 60px -12px rgba(0, 0, 0, 0.78),
+        0 8px 20px -6px rgba(0, 0, 0, 0.55);
+    backdrop-filter: blur(22px) saturate(150%);
+    -webkit-backdrop-filter: blur(22px) saturate(150%);
+    transform-origin: top center;
+}
+
+.sap-ratio-picker-menu-head {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 10px 8px;
+    margin-bottom: 4px;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+    color: var(--ms-accent-text);
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+}
+
+.sap-ratio-picker-options {
+    display: grid;
+    gap: 2px;
+}
+
+.sap-ratio-picker-option {
+    position: relative;
+    display: grid;
+    grid-template-columns: 24px minmax(0, 1fr) 18px;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    padding: 8px 10px;
+    border: 0;
+    border-radius: 10px;
+    background: transparent;
+    color: var(--ms-text);
+    text-align: left;
+    cursor: pointer;
+    overflow: hidden;
+    transition:
+        background-color 180ms cubic-bezier(0.22, 1, 0.36, 1),
+        color 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.sap-ratio-picker-option:hover:not([data-active]) {
+    background: rgba(255, 255, 255, 0.065);
+}
+
+.sap-ratio-picker-option:hover .sap-ratio-picker-option-frame {
+    border-color: var(--ms-accent);
+    box-shadow: 0 0 10px color-mix(in srgb, var(--ms-accent) 34%, transparent);
+    transform: scale(1.06);
+}
+
+.sap-ratio-picker-option:focus-visible {
+    outline: 2px solid var(--ms-accent);
+    outline-offset: -2px;
+}
+
+.sap-ratio-picker-active-bg {
+    position: absolute;
+    inset: 0;
+    border-radius: 10px;
+    border: 1px solid color-mix(in srgb, var(--ms-accent) 44%, transparent);
+    background: linear-gradient(90deg, color-mix(in srgb, var(--ms-accent) 18%, transparent), color-mix(in srgb, var(--ms-accent) 7%, transparent));
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14);
+    pointer-events: none;
+}
+
+.sap-ratio-picker-option-frame-wrap {
+    position: relative;
+    z-index: 1;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 22px;
+    height: 22px;
+}
+
+.sap-ratio-picker-option-frame {
+    display: block;
+    border: 1.5px solid rgba(255, 255, 255, 0.45);
+    border-radius: 3px;
+    transition:
+        border-color 180ms ease,
+        box-shadow 180ms ease,
+        transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.sap-ratio-picker-option[data-active] .sap-ratio-picker-option-frame {
+    border-color: var(--ms-accent);
+    background: color-mix(in srgb, var(--ms-accent) 16%, transparent);
+    box-shadow: 0 0 12px color-mix(in srgb, var(--ms-accent) 40%, transparent);
+}
+
+.sap-ratio-picker-option-copy {
+    position: relative;
+    z-index: 1;
+    display: grid;
+    gap: 1px;
+    min-width: 0;
+}
+
+.sap-ratio-picker-option-copy strong {
+    font-size: 13px;
+    font-weight: 650;
+    font-variant-numeric: tabular-nums;
+    line-height: 1.2;
+}
+
+.sap-ratio-picker-option-copy small {
+    color: var(--ms-muted);
+    font-size: 11px;
+    line-height: 1.2;
+}
+
+.sap-ratio-picker-option[data-active] .sap-ratio-picker-option-copy small {
+    color: var(--ms-accent-text);
+}
+
+.sap-ratio-picker-option-check {
+    position: relative;
+    z-index: 1;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--ms-accent);
+}
+
 .sap-reference-screens {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(88px, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
     gap: 12px;
     margin: 12px 0 0;
     padding: 0;
@@ -428,6 +679,24 @@
     display: flex;
     flex-direction: column;
     gap: 4px;
+    padding: 6px;
+    border: 1px solid rgba(255, 255, 255, 0.06);
+    border-radius: 10px;
+    background: rgba(255, 255, 255, 0.025);
+    transition:
+        transform 240ms cubic-bezier(0.22, 1, 0.36, 1),
+        border-color 240ms cubic-bezier(0.22, 1, 0.36, 1),
+        box-shadow 240ms cubic-bezier(0.22, 1, 0.36, 1),
+        background-color 240ms ease;
+}
+
+.sap-reference-screens li:hover {
+    transform: translateY(-3px);
+    border-color: color-mix(in srgb, var(--ms-accent) 52%, transparent);
+    background: rgba(255, 255, 255, 0.045);
+    box-shadow:
+        0 12px 24px -10px rgba(0, 0, 0, 0.68),
+        0 0 0 1px color-mix(in srgb, var(--ms-accent) 18%, transparent);
 }
 
 .sap-reference-screens small {
@@ -436,14 +705,54 @@
 }
 
 .sap-reference-crop {
+    position: relative;
     width: 100%;
     overflow: hidden;
     background: var(--user-surface-muted);
-    border-radius: var(--r-xs);
+    border-radius: 6px;
 }
 
 .sap-reference-crop img {
     display: block;
     width: 100%;
     height: auto;
+    transition: transform 320ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.sap-reference-screens li:hover .sap-reference-crop img {
+    transform: scale(1.03);
+}
+
+.sap-reference-badge {
+    position: absolute;
+    right: 5px;
+    bottom: 5px;
+    padding: 2px 6px;
+    border-radius: 999px;
+    border: 1px solid rgba(255, 255, 255, 0.18);
+    background: rgba(12, 14, 16, 0.72);
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
+    color: var(--ms-accent-text);
+    font-size: 10px;
+    font-weight: 600;
+    line-height: 1.2;
+    font-variant-numeric: tabular-nums;
+    letter-spacing: 0.01em;
+    pointer-events: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .sap-ratio-picker-trigger,
+    .sap-ratio-picker-sheen,
+    .sap-ratio-picker-option,
+    .sap-ratio-picker-option-frame,
+    .sap-reference-screens li,
+    .sap-reference-crop img {
+        transition: none !important;
+        animation: none !important;
+    }
+    .sap-reference-screens li:hover {
+        transform: none;
+    }
 }

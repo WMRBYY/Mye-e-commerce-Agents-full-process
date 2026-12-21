@@ -67,7 +67,7 @@ export function ScriptComposer({ state, p, format, textareaRef, studioCatalog }:
     }, [p.materialReset]);
 
     const freeCreation = format.id === "free";
-    const guidedStudio = state.workspace === "script" && freeCreation;
+    const guidedStudio = state.workspace === "script";
     const dramaCommerce = format.id === DRAMA_COMMERCE_FORMAT;
     const selectedDramaStyle = dramaStyle(p.options.dramaStyle);
     const productLabel = freeCreation ? "图片" : "商品图";
@@ -125,8 +125,8 @@ export function ScriptComposer({ state, p, format, textareaRef, studioCatalog }:
     const onPick = (files: File[]) => {
         if (p.running || p.hydrating) return;
         const images = files.filter((file) => file.type.startsWith("image/"));
-        const video = files.find((file) => file.type.startsWith("video/"));
-        const audios = files.filter((file) => file.type.startsWith("audio/"));
+        const video = files.find((file) => file.type.startsWith("video/") || /\.(mp4|mov)$/i.test(file.name));
+        const audios = files.filter((file) => file.type.startsWith("audio/") || /\.(mp3|wav|m4a|aac|ogg|flac)$/i.test(file.name));
         if (images.length) void addImages(images);
         if (video) {
             void state.addVideoFile(video);
@@ -196,7 +196,8 @@ export function ScriptComposer({ state, p, format, textareaRef, studioCatalog }:
     };
     const openBrain = () => {
         const hasScript = p.scriptRunning || (p.scripts.length > 0 && p.fresh && !p.recognizing && (!guidedStudio || (p.storyReady && !p.scriptModelIssue)));
-        setBrainView(guidedStudio ? (p.storyRunning ? 2 : hasScript ? 4 : p.storyReady ? 3 : 1) : hasScript ? 2 : 1);
+        const hasStoryProgress = Boolean(p.storyRunning || p.openingBusy || p.storyActionBusy || (p.fresh && ((p.analysis?.openingCandidates?.length ?? 0) > 0 || Boolean(p.story && (p.storyMatchesSettings ?? false)))));
+        setBrainView(guidedStudio ? (p.storyRunning || p.openingBusy || p.storyActionBusy ? 2 : hasScript ? 4 : p.storyReady ? 3 : hasStoryProgress ? 2 : 1) : hasScript ? 2 : 1);
         setBrainOpen(true);
     };
     const generate = () => {

@@ -1,8 +1,10 @@
 import { Button, Dropdown, Input } from "antd";
-import { ArrowUpRight, CircleAlert, Clapperboard, Copy, Download, Ellipsis, ImageOff, ImagePlus, LoaderCircle, Maximize2, Play, RefreshCw, RotateCcw, Search, SquarePen, X } from "lucide-react";
+import { ArrowUpRight, CircleAlert, Clapperboard, Copy, Download, Ellipsis, ImageOff, ImagePlus, LoaderCircle, Maximize2, Megaphone, Play, RefreshCw, RotateCcw, Search, SquarePen, X } from "lucide-react";
 import { memo, useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useNavigate } from "react-router";
 
 import { WorkspaceNoResultsState, WorkspaceState } from "@/components/layout/workspace-state";
+import { openMarketingPublish } from "@/lib/marketing-navigation";
 import { SegmentedControl } from "@/components/ui/base/segmented-control/segmented-control";
 import { AntTooltip as Tooltip } from "@/components/ui/base/tooltip/ant-tooltip";
 import { RelativeTime } from "@/components/ui/product/relative-time";
@@ -174,6 +176,7 @@ const VideoPosterFrame = memo(function VideoPosterFrame({ src }: { src: string }
 });
 
 function OutputTile({ batch, tile, kind, actions, stillPreview = false }: { batch: GalleryBatch; tile: Extract<GalleryTile, { type: "output" }>; kind: WorkbenchKind; actions: GalleryActions; stillPreview?: boolean }) {
+    const navigate = useNavigate();
     const { output } = tile;
     const [failed, setFailed] = useState(false);
     const [playing, setPlaying] = useState(false);
@@ -246,6 +249,13 @@ function OutputTile({ batch, tile, kind, actions, stillPreview = false }: { batc
             <span className="wb-tile-scrim" aria-hidden />
             {!stillPreview ? (
                 <span className="wb-tile-actions">
+                    {output.kind === "video" && output.resourceId ? (
+                        <TileAction
+                            label="多平台发布"
+                            icon={<Megaphone />}
+                            onClick={() => openMarketingPublish(navigate, [`res:${output.resourceId}`], { prompt: batch.prompt })}
+                        />
+                    ) : null}
                     <TileAction label="下载" icon={<Download />} onClick={() => actions.download(output, batch)} />
                     {kind === "image" && actions.useAsReference && output.resourceId ? <TileAction label="用作参考图" icon={<ImagePlus />} onClick={() => actions.useAsReference?.(output)} /> : null}
                     {kind === "image" && actions.makeVideo && output.resourceId ? <TileAction label="做成视频" icon={<Clapperboard />} onClick={() => actions.makeVideo?.(output)} /> : null}
@@ -386,6 +396,7 @@ const TimelineBatch = memo(function TimelineBatch({ batch, kind, actions, busyTa
 });
 
 const VideoCardBatch = memo(function VideoCardBatch({ batch, tiles, actions, busyTaskIds }: { batch: GalleryBatch; tiles: GalleryTile[]; actions: GalleryActions; busyTaskIds: ReadonlySet<string> }) {
+    const navigate = useNavigate();
     const ref = useOnceVisible<HTMLElement>(() => actions.visible(batch.key), tiles[0]?.key);
     const menuItems = [
         ...(batch.outputs.length > 1 ? [{ key: "download", label: `下载本组 ${batch.outputs.length} 条视频` }] : []),
@@ -442,6 +453,18 @@ const VideoCardBatch = memo(function VideoCardBatch({ batch, tiles, actions, bus
                                     <button type="button" className="wb-icon-button" data-icon-only aria-label="复制提示词" title="复制提示词" disabled={!prompt} onClick={() => actions.copyPrompt(batch, prompt)}>
                                         <Copy />
                                     </button>
+                                    {output?.resourceId ? (
+                                        <button
+                                            type="button"
+                                            className="wb-icon-button"
+                                            data-icon-only
+                                            aria-label="多平台发布"
+                                            title="多平台发布"
+                                            onClick={() => openMarketingPublish(navigate, [`res:${output.resourceId}`], { prompt })}
+                                        >
+                                            <Megaphone />
+                                        </button>
+                                    ) : null}
                                     {output ? (
                                         <button type="button" className="wb-icon-button" data-icon-only aria-label="下载视频" title="下载视频" onClick={() => actions.download(output, batch)}>
                                             <Download />
