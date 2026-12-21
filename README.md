@@ -1,14 +1,43 @@
 <div align="center">
 
-# Mye e-commerce Agent's full process
+# Mye E-Commerce Agent (V11.2)
 
-**从商品素材到上架内容，把生图、设计详情页和制作视频放进同一个工作台。**
+**从找爆款、爆款视频 1:1 换品复刻、整套商业详情页到 9 平台营销分发，一套工作台打通电商内容全流程。**
 
-[在线体验](https://meiyeai.cn/) · [功能实拍](#功能实拍) · [更新日志](CHANGELOG.md) · [本地部署](#本地部署) · [参与贡献](#参与贡献) · [MIT 许可证](LICENSE)
+简体中文 | [English](README.en.md)
+
+[![Version](https://img.shields.io/badge/Version-V11.2-7C6CFF?style=flat-square)](CHANGELOG.md)
+[![License: MIT](https://img.shields.io/badge/License-MIT-10B981?style=flat-square)](LICENSE)
+[![Docker Ready](https://img.shields.io/badge/Docker-Compose%20Ready-2496ED?style=flat-square)](#本地部署)
+[![Online Demo](https://img.shields.io/badge/Online%20Cloud-meiyeai.cn-0EA5E9?style=flat-square)](https://meiyeai.cn/)
+
+[在线免部署体验](https://meiyeai.cn/) · [核心差异](#为什么选择-mye) · [功能实拍](#功能实拍) · [本地部署](#本地部署) · [更新日志](CHANGELOG.md)
+
+<br/>
+
+![Mye E-Commerce Agent V11.2 核心流程演示](docs/screenshots/demo-hero.gif)
 
 </div>
 
-Mye 是面向商品运营、内容团队和独立卖家的开源电商工作台。上传商品图后，可以在同一个项目里做主图、详情图和画布工作流，也可以从参考视频出发复刻拍摄结构，按短剧带货、口播、促销等场景编写脚本，并通过营销发布工作台完成多平台内容适配与分发管理。自部署时，管理员可以自行配置模型渠道、额度、计费、任务和存储。
+> [!TIP]
+> **不想折腾服务器、PostgreSQL、FFmpeg 和十几个大模型 API？**
+> 直接打开官方在线工作台 **[meiyeai.cn](https://meiyeai.cn/)** 即可网页开箱即用。
+> 需要 **企业私有化托管部署 / 专属行业工作流定制 / 培训机构 OEM 贴牌合作**，请通过 [邮箱](mailto:449282092@qq.com) 或底部微信二维码联系维护者。
+
+---
+
+## 为什么选择 Mye
+
+市面上大多是“单点文生图 / 文生视频工具”，出完素材还要自己找对标、修商品变形、加合规字幕、切多个后台发布。Mye 面向真实电商卖家、跨境运营和代运营团队，把**生产 → 合规包装 → 多平台分发**做成了一条工业化闭环：
+
+| 核心差异 | 解决的真实痛点 | Mye V11.2 能力 |
+| :--- | :--- | :--- |
+| **1. 爆款视频 1:1 换品复刻** | 纯文生视频商品易变形、包装文字乱码、手部穿帮 | 全品类空间方位与物理一致性约束；3:1 三视图/长详情图**无损补白适配**；区分实物与彩盒包装；配对抽帧复核与原片/成片并排对比导出 |
+| **2. 商业级详情页 + 120 种工作流** | 换个 SKU 就得重做整套图，通用画布上手门槛高 | 电商联网调研多平台竞品卖点，一键规划整页与单屏重绘，导出 ZIP/1600px JPEG 长图；**120 种现成商品/服饰画布工作流**，换左侧一张图整套出图 |
+| **3. 33 项带货剧本 + 抖音直发包装** | 生成完还要剪辑、配字幕、找 BGM、担心 AI 合规限流 | 内置黄金前 3 秒、科普带货、痛点实测、短剧带货等 33 项技能包与 16 类导演方法；**一键自动字幕、花字、BGM 与 AI 合规声明条** |
+| **4. 9 平台营销发布工作台** | 内容散落在各后台，国内外多账号排期效率低 | 新增 `/marketing` 工作台与配套浏览器扩展，覆盖 **抖音 / 小红书 / 快手 / 视频号 / B站 / TikTok / YouTube / Instagram / X**，支持文案适配、封面制作、发布日历与设备配对 |
+
+---
 
 ## 功能实拍
 
@@ -31,7 +60,7 @@ Mye 是面向商品运营、内容团队和独立卖家的开源电商工作台�
 
 **图 5 · 商品主图与详情图** — 支持主图、详情图和自动套餐。按平台、屏数、画幅和语言规划整页，也可以单独修改其中一屏。
 
-**[V10.2 详情页升级](CHANGELOG.md)** · 开启「电商联网」后可多选平台，参考同类商品的卖点与分屏结构。生成和改图时优先保留原商品的比例、包装与文字。支持买家分享拼图、跨屏背景过渡，以及 ZIP 和 JPEG 长图导出。
+**[V11.2 详情页升级](CHANGELOG.md)** · 开启「电商联网」后可多选平台，参考同类商品的卖点与分屏结构。生成和改图时优先保留原商品的比例、包装与文字。支持买家分享拼图、跨屏背景过渡，以及 ZIP 和 JPEG 长图导出。
 
 ![图 5　商品详情图工作台](docs/screenshots/05-product-detail.png)
 
@@ -44,7 +73,7 @@ Mye 是面向商品运营、内容团队和独立卖家的开源电商工作台�
 
 ![图 8　电商作品库](docs/screenshots/08-works.png)
 
-### 电商画布与图片工作流
+### 电商画布与 120 种图片工作流
 
 在 **120 种图片工作流** 中挑选构图，查看制作链路，再复制为自己的画布。以护肤品为例，同一张商品图可以连接到白底主图和同风格细节图，两个节点的提示词都能单独调整。
 
@@ -58,7 +87,15 @@ Mye 是面向商品运营、内容团队和独立卖家的开源电商工作台�
 左侧放入商品图，右侧分别设置构图和细节要求。复制项目会保留节点与连线，示例图不会作为你的生成结果。
 </details>
 
+### 营销 Agent 创意工作台（V11.2 新增）
+
+**图 9 · 营销 Agent 工作台** — 输入商品与卖点即可自动补全广告创意、剧情反转、生活短剧、痛点解决演示与跨境商品演示；配套 `/marketing` 多平台发布工作台与浏览器扩展（`meiye-marketing-assistant.zip`）。
+
+![图 9　营销 Agent 创意工作台](docs/screenshots/12-marketing-workbench.png)
+
 图片展示的是已有作品的工作界面。新部署实例从空作品库开始，页面状态随模型与素材配置变化。
+
+---
 
 ## 本地部署
 
@@ -105,25 +142,26 @@ docker compose up -d --build
 
 </details>
 
-## 参与贡献
+---
 
-欢迎提交问题、改进建议和 Pull Request。遇到 Bug 时，请附上部署版本、相关页面、复现步骤和脱敏后的日志或截图。后续会根据社区反馈持续修复并迭代电商工作流，进度会记录在更新日志里。
+## 商业合作与参与贡献
 
-[反馈 Bug 或建议](https://github.com/WMRBYY/Mye-e-commerce-Agents-full-process/issues/new) · [贡献指南](CONTRIBUTING.md) · [更新日志](CHANGELOG.md) · [安全报告](SECURITY.md)
+- **反馈与贡献**：欢迎提交 Issue / PR，遇到问题请附上部署版本、复现步骤与脱敏日志。[反馈 Bug 或建议](https://github.com/WMRBYY/Mye-e-commerce-Agents-full-process/issues/new) · [贡献指南](CONTRIBUTING.md) · [安全报告](SECURITY.md)
+- **商业合作**：如果你需要**企业私有化部署调优、定制垂类工作流/模型接入、电商团队培训或 OEM 贴牌授权**，欢迎联系维护者。
 
 ### 维护者与交流
 
-项目由 [WMRBYY](https://github.com/WMRBYY) 维护。欢迎开发者、卖家和内容创作者交流实际工作流，分享需求和使用反馈。
-
-联系邮箱：[449282092@qq.com](mailto:449282092@qq.com)
+项目由 [WMRBYY](https://github.com/WMRBYY) 维护。联系邮箱：[449282092@qq.com](mailto:449282092@qq.com)
 
 <details>
-<summary>微信交流二维码</summary>
+<summary>微信交流二维码（备注：GitHub / 电商 / 合作）</summary>
 
 <img src="docs/community/wechat.png" alt="Mye 维护者微信二维码" width="200">
 
 </details>
 
+---
+
 ## 许可证
 
-本项目基于 Open AI Canvas 二次开发，采用 MIT 协议。项目特有代码的版权归 **Mye 贡献者**所有。上游版权声明随附保留，第三方组件按各自附带的许可证和版权声明使用。 [MIT 许可证](LICENSE) · [版权及第三方声明](NOTICE) · [Open AI Canvas](https://github.com/ddcat-ai/open-ai-canvas)
+本项目基于 Open AI Canvas 二次开发，采用 MIT 协议。项目特有代码的版权归 **Mye 贡献者**所有。上游版权声明随附保留，第三方组件按各自附带的许可证和版权声明使用。[MIT 许可证](LICENSE) · [版权及第三方声明](NOTICE) · [Open AI Canvas](https://github.com/ddcat-ai/open-ai-canvas)
